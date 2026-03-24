@@ -1,47 +1,52 @@
 """
 MixerGestureController — Maps hand gestures to adaptive mixer commands.
-
-Integrates with the existing ConductorSBN gesture system by translating
-gesture names (from the Gesture enum) into mixer intensity/control actions.
-
-The existing app's gesture names are uppercase (OPEN_PALM, FIST, etc.).
-This controller accepts both upper and lowercase gesture names.
 """
 
 from typing import Optional
 from .mixer import AdaptiveMixer
+
+# Maps the finger name (from action strings like "index_stem_up") to a slot index.
+# Slots correspond to the ordered entries in _stem_combo_targets.
+FINGER_SLOT_MAP = {
+    "index":  0,  # bass (default)
+    "middle": 1,  # drums
+    "ring":   2,  # guitar
+    "pinky":  3,  # other
+    "thumb":  4,  # piano
+}
+
+# Default stem name keywords to search for when auto-assigning slots.
+# Each tuple lists candidate substrings to match against stem IDs (case-insensitive).
+_AUTO_ASSIGN_KEYWORDS = [
+    ("bass", "low"),            # slot 0 → index
+    ("drum", "beat", "perc"),   # slot 1 → middle
+    ("guitar", "gtr", "str"),   # slot 2 → ring
+    ("other", "pad", "misc",
+     "lead", "melody"),         # slot 3 → pinky
+    ("piano", "key", "synth",
+     "organ"),                  # slot 4 → thumb
+]
 
 
 class MixerGestureController:
     """
     Translates hand gesture events into AdaptiveMixer commands.
 
-    Wire into the existing gesture system by calling process_gesture()
-    from _handle_gesture_action in app.py.
-
-    Existing gesture → action mapping (from gesture_detector.py):
-        OPEN_PALM   → resume_all     → also: calm mode (intensity 0)
-        FIST        → cut_all        → also: combat mode (max intensity)
-        INDEX_POINT → volume_up      → also: intensity up
-        PINKY_UP    → volume_down    → also: intensity down
-        SWIPE_LEFT  → fade_out       → also: intensity down
-        SWIPE_RIGHT → fade_in        → also: intensity up
-
-    These mappings are ADDITIVE — the existing behavior is not replaced.
+    All routing goes through process_gesture() → app._handle_mixer_action().
+    This class provides helpers called by the app for continuous gestures
+    (rotation volume, BPM flick) and stem directional control.
     """
 
     def __init__(self, mixer: AdaptiveMixer):
         self._mixer = mixer
-        self._current_intensity: int = 0
-        self._max_intensity: int = 3
-        self._view = None  # Set via set_view() after GUI is built
+        self._view = None
+        # Ordered stem IDs for the 5 finger slots (index, middle, ring, pinky, thumb)
+        self._stem_combo_targets: list[str] = ["", "", "", "", ""]
 
     def set_view(self, view):
-        """Register the AdaptiveMixerView for bidirectional slider sync."""
         self._view = view
 
     def _notify_view(self):
-        """Tell the view that gesture changed the mixer state so it can sync sliders."""
         if self._view is not None:
             try:
                 self._view.on_gesture_changed()
@@ -49,48 +54,100 @@ class MixerGestureController:
                 pass
 
     def process_gesture(self, gesture_name: str, confidence: float = 1.0):
-        """
-        Process a detected gesture and send the appropriate command to the mixer.
+        """No-op: all routing now goes through _handle_mixer_action in app.py."""
+        pass
 
-        Args:
-            gesture_name: Name of the detected gesture (e.g. "FIST", "OPEN_PALM").
-            confidence: Detection confidence (0.0 to 1.0).
+    # ── Continuous gesture handlers ───────────────────────────────────────────
+
+    def handle_volume_change(self, volume: float):
+        """Called per-frame with the rotation-derived master volume (0.0–1.0)."""
+        if self._mixer:
+            self._mixer.set_master_volume(volume)
+
+    def handle_bpm_up(self):
+        """Raises BPM by 5 on each upward wrist flick."""
+        if self._mixer and self._mixer.clock:
+            current = self._mixer.clock.bpm
+            new_bpm = min(200, current + 5)
+            self._mixer.clock.set_bpm(new_bpm)
+            print(f"[MixerGesture] BPM: {current} → {new_bpm}")
+
+    def handle_stem_direction(self, finger: str, direction: str):
         """
-        if confidence < 0.6:
+        Fade a stem in (direction='up') or out (direction='down') based on which
+        finger triggered the gesture. Uses the slot assignment in _stem_combo_targets.
+        """
+        slot = FINGER_SLOT_MAP.get(finger)
+        if slot is None:
+            return
+        stem_id = self._stem_combo_targets[slot] if slot < len(self._stem_combo_targets) else ""
+        if not stem_id:
+            print(f"[MixerGesture] No stem assigned to {finger} (slot {slot})")
             return
 
-        gesture = gesture_name.upper().strip()
+        if direction == "up":
+            # Bring stem to its scene default volume
+            default_vol = 0.8
+            if self._mixer._scene_config:
+                cfg = self._mixer._scene_config.get("stems", {}).get(stem_id, {})
+                default_vol = cfg.get("default_volume", 0.8)
+            self._mixer.set_stem_volume(stem_id, default_vol, fade_seconds=1.0)
+            print(f"[MixerGesture] {finger} up → '{stem_id}' fade in ({default_vol:.2f})")
+        else:
+            self._mixer.set_stem_volume(stem_id, 0.0, fade_seconds=1.0)
+            print(f"[MixerGesture] {finger} down → '{stem_id}' fade out")
 
-        changed = False
+        self._notify_view()
 
-        if gesture == "FIST":
-            self._current_intensity = self._max_intensity
-            self._mixer.set_intensity(self._current_intensity)
-            changed = True
+    # ── Stem slot management ──────────────────────────────────────────────────
 
-        elif gesture == "OPEN_PALM":
-            self._current_intensity = 0
-            self._mixer.set_intensity(self._current_intensity)
-            changed = True
+    def set_stem_combo_targets(self, stem_ids: list[str]):
+        """Set the 5 finger→stem assignments directly."""
+        padded = list(stem_ids) + [""] * 5
+        self._stem_combo_targets = padded[:5]
 
-        elif gesture in ("INDEX_POINT", "SWIPE_RIGHT"):
-            self._current_intensity = min(self._current_intensity + 1, self._max_intensity)
-            self._mixer.set_intensity(self._current_intensity)
-            changed = True
+    def auto_set_stem_targets(self,
+                              exclude_keywords: tuple[str, ...] = ("vocal", "voice", "vox")):
+        """
+        Auto-populate finger slots from the loaded scene, skipping vocal stems.
+        Tries to match each slot's expected instrument keywords first; remaining
+        unmatched stems fill open slots in order.
+        """
+        if not self._mixer or not self._mixer._scene_config:
+            return
 
-        elif gesture in ("PINKY_UP", "SWIPE_LEFT"):
-            self._current_intensity = max(self._current_intensity - 1, 0)
-            self._mixer.set_intensity(self._current_intensity)
-            changed = True
+        all_stems = [
+            sid for sid in self._mixer._scene_config.get("stems", {})
+            if not any(kw in sid.lower() for kw in exclude_keywords)
+        ]
 
-        if changed:
-            self._notify_view()
+        result = [""] * 5
+
+        # First pass: match by keyword
+        used = set()
+        for slot, keywords in enumerate(_AUTO_ASSIGN_KEYWORDS):
+            for sid in all_stems:
+                if sid in used:
+                    continue
+                if any(kw in sid.lower() for kw in keywords):
+                    result[slot] = sid
+                    used.add(sid)
+                    break
+
+        # Second pass: fill empty slots with remaining stems in order
+        remaining = [s for s in all_stems if s not in used]
+        for slot in range(5):
+            if not result[slot] and remaining:
+                result[slot] = remaining.pop(0)
+
+        self._stem_combo_targets = result
+        print(f"[MixerGesture] Auto-assigned stems: {result}")
+
+    # ── Legacy / unused ───────────────────────────────────────────────────────
 
     def set_intensity(self, level: int):
-        """Directly set intensity level (0-3)."""
-        self._current_intensity = max(0, min(level, self._max_intensity))
-        self._mixer.set_intensity(self._current_intensity)
+        """Kept for backward compatibility with keyboard controller."""
+        self._mixer.set_intensity(max(0, min(level, 3)))
 
     def reset(self):
-        """Reset intensity to base level."""
-        self._current_intensity = 0
+        pass

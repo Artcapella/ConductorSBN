@@ -14,7 +14,7 @@ from gui.effects_view import EffectsView
 from gui.adaptive_mixer_view import AdaptiveMixerView
 
 from core.music_controller import create_music_controller, MusicBindingManager
-from core.gesture_detector import GestureDetector, GestureEvent, HAS_MEDIAPIPE
+from core.gesture_detector import GestureDetector, GestureEvent, HAS_MEDIAPIPE, StemHotkeyManager
 from core.voice_effects import VoiceEffectsProcessor
 
 # Adaptive mixer — optional, gracefully disabled if dependencies missing
@@ -57,6 +57,9 @@ class ConductorApp(ctk.CTk):
         self.gesture_detector = GestureDetector(
             on_gesture=lambda e: self.after(0, lambda ev=e: self._handle_gesture(ev)),
             cooldown_seconds=1.0,
+            on_volume_change=self._on_gesture_volume,
+            # on_bpm_up=self._on_gesture_bpm_up,  # BPM flick shelved
+            use_push_to_detect=True,
         ) if HAS_MEDIAPIPE else _NoOpDetector()
 
         # ── Adaptive Mixer ─────────────────────────────────────────
@@ -65,6 +68,20 @@ class ConductorApp(ctk.CTk):
         self._mixer_keyboard_ctrl = None
         if _ADAPTIVE_MIXER_AVAILABLE:
             self._init_adaptive_mixer()
+
+        # ── Stem hotkey manager (Ctrl+key combos + global bare keys) ──────────
+        # Callbacks use self.after(0, ...) to route from the pynput thread to main.
+        # on_bare_key fires for every key press without Ctrl — enables soundboard
+        # hotkeys and music-track keys to work even when the window is not focused.
+        self._stem_hotkey_mgr = StemHotkeyManager(
+            on_stem_toggle=lambda slot: self.after(
+                0, lambda s=slot: self._on_stem_hotkey_toggle(s)
+            ),
+            on_pause_toggle=lambda: self.after(0, self._on_pause_hotkey),
+            on_bare_key=lambda key: self.after(
+                0, lambda k=key: self._sb_view.handle_bare_key(k)
+            ),
+        )
 
         # ── Layout ─────────────────────────────────────────────────
         self.grid_columnconfigure(1, weight=1)
@@ -76,15 +93,18 @@ class ConductorApp(ctk.CTk):
         self._current: str | None = None
         self._show_keywords()
 
-        # Global hotkey binding — active on all views
-        self.bind("<KeyPress>", self._sb_view._on_key, add="+")
-        # Ctrl+key binding for adaptive mixer controls
+        # Global hotkey bindings — use bind_all so they fire regardless of which
+        # child widget (including CTkScrollableFrame canvas) has keyboard focus.
+        self.bind_all("<KeyPress>", self._sb_view._on_key, add="+")
+        self.bind_all("<Control-KeyPress>", self._on_mixer_ctrl_key, add="+")
         if self._mixer_keyboard_ctrl:
-            self.bind("<Control-KeyPress>", self._on_mixer_ctrl_key, add="+")
-            self.bind("<KeyPress>", self._on_mixer_function_key, add="+")
+            self.bind_all("<KeyPress>", self._on_mixer_function_key, add="+")
 
         # Start gesture status poller
         self.after(2000, self._update_gesture_status)
+        # Start PTD speech key poller (checks every 100ms)
+        self.after(500, self._poll_ptd_speech)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # ── Sidebar ───────────────────────────────────────────────────
     def _build_sidebar(self):
@@ -157,6 +177,8 @@ class ConductorApp(ctk.CTk):
             self._content,
             self.gesture_detector,
             dispatch_fn=self._handle_gesture_action,
+            mixer_gesture_ctrl=self._mixer_gesture_ctrl,
+            stem_hotkey_mgr=self._stem_hotkey_mgr,
         )
         self._effects_view = EffectsView(
             self._content,
@@ -239,6 +261,10 @@ class ConductorApp(ctk.CTk):
             self.adaptive_mixer = AdaptiveMixer()
             self._mixer_scene_mgr = SceneManager(library_path)
             self._mixer_gesture_ctrl = MixerGestureController(self.adaptive_mixer)
+            # Seed default stem names (index=bass, middle=drums, ring=guitar, pinky=other, thumb=piano)
+            self._mixer_gesture_ctrl.set_stem_combo_targets(
+                ["bass", "drums", "guitar", "other", "piano"]
+            )
             self._mixer_keyboard_ctrl = MixerKeyboardController(self.adaptive_mixer)
             self._mixer_keyboard_ctrl.set_available_scenes(
                 self._mixer_scene_mgr.get_scene_paths()
@@ -251,7 +277,25 @@ class ConductorApp(ctk.CTk):
             self._mixer_keyboard_ctrl = None
 
     def _on_mixer_ctrl_key(self, event):
-        """Handle Ctrl+key presses for adaptive mixer control."""
+        """Handle Ctrl+key presses — routes to stem hotkeys and mixer controller."""
+        # Skip if an Entry widget has focus (user is typing, not triggering hotkeys)
+        import tkinter as _tk
+        if isinstance(event.widget, _tk.Entry):
+            return
+
+        key = event.keysym.lower()
+
+        # Stem slot hotkeys (Ctrl+Q/W/E/R/T by default, or whatever the user set)
+        if self._stem_hotkey_mgr:
+            stem_keys = self._stem_hotkey_mgr.get_stem_keys()
+            if key in stem_keys:
+                self._on_stem_hotkey_toggle(stem_keys.index(key))
+                return
+            if key == self._stem_hotkey_mgr.get_pause_key():
+                self._on_pause_hotkey()
+                return
+
+        # Numeric/arrow/space keys → adaptive mixer controller
         if self._mixer_keyboard_ctrl:
             self._mixer_keyboard_ctrl.handle_ctrl_key(event.keysym)
 
@@ -282,24 +326,112 @@ class ConductorApp(ctk.CTk):
         self.after(2000, self._update_gesture_status)
 
     def _handle_mixer_action(self, action: str):
-        """Route a gesture action directly to the adaptive mixer."""
-        am = self.adaptive_mixer
-        if action == "cut_all":
-            am.panic()
-        elif action == "resume_all":
-            if not am._running and am._scene_config:
-                am.start()
-            elif am._running and self._mixer_gesture_ctrl:
-                # Restore stems after a panic by re-applying current intensity
-                am.set_intensity(self._mixer_gesture_ctrl._current_intensity)
-        elif action == "volume_up":
-            am.set_master_volume(min(am._master_volume + 0.1, 1.0))
-        elif action == "volume_down":
-            am.set_master_volume(max(am._master_volume - 0.1, 0.0))
-        elif action == "fade_in":
-            am.set_master_volume(min(am._master_volume + 0.15, 1.0))
+        """Route a gesture action to all audio pipelines."""
+        print(f"[App] gesture action: {action}")
+
+        if action == "fade_in":
+            # Only resume/fade if music was already playing or paused —
+            # never auto-start music that was never played by the user.
+            from core.music_controller import PlaybackState
+            mc_state = self.music_controller.get_state()
+            if mc_state != PlaybackState.STOPPED:
+                self.music_controller.resume()
+                self.music_controller.fade_in()
+            # Restore adaptive mixer volume
+            if self.adaptive_mixer:
+                self.adaptive_mixer.set_master_volume(1.0)
+            # Sync rotation baseline so it doesn't fight the restored volume
+            target_vol = self.music_controller.get_volume()
+            self.gesture_detector.sync_rotation_volume(target_vol)
+            if self._mixer_gesture_ctrl:
+                self._mixer_gesture_ctrl._notify_view()
+
         elif action == "fade_out":
-            am.set_master_volume(max(am._master_volume - 0.15, 0.0))
+            # Fade out pygame music and all soundboard channels
+            self.music_controller.fade_out()
+            mixer.fadeout(2000)
+            # Silence adaptive mixer
+            if self.adaptive_mixer:
+                self.adaptive_mixer.set_master_volume(0.0)
+            # Sync rotation baseline to 0 so it doesn't fight the silence
+            self.gesture_detector.sync_rotation_volume(0.0)
+            if self._mixer_gesture_ctrl:
+                self._mixer_gesture_ctrl._notify_view()
+
+        elif action == "bpm_up" and self._mixer_gesture_ctrl:
+            self._mixer_gesture_ctrl.handle_bpm_up()
+
+        elif "_stem_" in action and self._mixer_gesture_ctrl:
+            # e.g. "index_stem_up" → finger="index", direction="up"
+            parts = action.split("_stem_")
+            if len(parts) == 2:
+                self._mixer_gesture_ctrl.handle_stem_direction(parts[0], parts[1])
+
+    # ── Continuous gesture handlers ───────────────────────────────────────────
+
+    def _on_gesture_volume(self, volume: float):
+        """Called from detector thread — update all audio pipelines (thread-safe)."""
+        # Route to pygame music (volume is stored and applied if playing/paused)
+        self.music_controller.set_volume(volume)
+        # Route to adaptive mixer
+        if self.adaptive_mixer:
+            self.adaptive_mixer.set_master_volume(volume)
+
+    def _on_gesture_bpm_up(self):
+        """Called from detector thread — raise BPM (thread-safe clock access)."""
+        if self._mixer_gesture_ctrl:
+            self._mixer_gesture_ctrl.handle_bpm_up()
+
+    # ── Stem hotkey callbacks ─────────────────────────────────────
+    def _on_stem_hotkey_toggle(self, slot: int):
+        """
+        Toggle a stem on/off via Ctrl+key. Checks current state and fires
+        the appropriate stem_up or stem_down action.
+        Runs on main thread (routed via self.after).
+        """
+        _FINGER_NAMES = ["index", "middle", "ring", "pinky", "thumb"]
+        if slot >= len(_FINGER_NAMES):
+            return
+        finger = _FINGER_NAMES[slot]
+
+        # Determine current state from the adaptive mixer
+        if self.adaptive_mixer and self._mixer_gesture_ctrl:
+            stem_id = (
+                self._mixer_gesture_ctrl._stem_combo_targets[slot]
+                if slot < len(self._mixer_gesture_ctrl._stem_combo_targets)
+                else ""
+            )
+            if stem_id:
+                status = self.adaptive_mixer.get_stem_status()
+                is_audible = status.get(stem_id, {}).get("is_audible", False)
+                direction = "down" if is_audible else "up"
+                self._handle_mixer_action(f"{finger}_stem_{direction}")
+                print(f"[Hotkey] Ctrl+stem {finger} → {direction} (stem: {stem_id})")
+                return
+        print(f"[Hotkey] Ctrl+stem slot {slot} — no stem assigned or mixer not loaded")
+
+    def _on_pause_hotkey(self):
+        """
+        Toggle pause/resume on the pygame music player via Ctrl+key.
+        Runs on main thread (routed via self.after).
+        """
+        from core.music_controller import PlaybackState
+        state = self.music_controller.get_state()
+        if state == PlaybackState.PLAYING:
+            self.music_controller.pause()
+            print("[Hotkey] Ctrl+pause → paused")
+        elif state == PlaybackState.PAUSED:
+            self.music_controller.resume()
+            print("[Hotkey] Ctrl+pause → resumed")
+
+    def _poll_ptd_speech(self):
+        """Periodically sync the PTD speech key state to the soundboard listener."""
+        try:
+            speech_active = self.gesture_detector.ptd_speech_active
+            self._sb_view.set_ptd_speech(speech_active)
+        except Exception:
+            pass
+        self.after(100, self._poll_ptd_speech)
 
     def _handle_gesture_action(self, action: str):
         """Preview a gesture action — used by GestureView for testing only."""
@@ -334,6 +466,12 @@ class ConductorApp(ctk.CTk):
         except KeyError:
             pass
 
+    def _on_close(self):
+        """Clean up background threads before closing."""
+        self.gesture_detector.stop()
+        self._stem_hotkey_mgr.stop()
+        self.destroy()
+
     def destroy(self):
         """Clean up all subsystems on exit."""
         if self.adaptive_mixer:
@@ -357,9 +495,12 @@ class _NoOpDetector:
     camera_index = 0
     cooldown_seconds = 1.0
     frame_callback = None
+    ptd_gesture_active = True
+    ptd_speech_active = True
 
     def start(self): pass
     def stop(self): pass
+    def sync_rotation_volume(self, v: float): pass
 
 
 def main():

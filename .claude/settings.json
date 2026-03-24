@@ -8,7 +8,16 @@
       "Bash(.venv/Scripts/python.exe -c \":*)",
       "Bash(for f:*)",
       "Bash(do .venv/Scripts/python.exe -c \"import ast; ast.parse\\(open\\(''$f''\\).read\\(\\)\\); print\\(''$f OK''\\)\")",
-      "Bash(done)"
+      "Bash(done)",
+      "Bash(python -c \"import pynput; print\\(''pynput OK:'', pynput.__version__\\)\")",
+      "Bash(python -c \"import pynput; print\\(''pynput installed:'', pynput.__version__\\)\")",
+      "Bash(python -c \"from pynput import keyboard; print\\(''pynput keyboard OK''\\)\")",
+      "Read(//c/Users/cayde/**)",
+      "Bash(python -c \"import sys; print\\(sys.executable\\)\")",
+      "Bash(python -c \"import cv2; print\\(''cv2 ok''\\)\")"
+    ],
+    "additionalDirectories": [
+      "c:\\Users\\cayde\\Desktop\\ConductorSBN"
     ]
   }
 }

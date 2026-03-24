@@ -12,6 +12,7 @@ darkdetect>=0.8.0
 mediapipe>=0.10.30  # Uses Tasks API (HandLandmarker) — no longer requires mp.solutions
 opencv-python>=4.8.0
 Pillow>=9.0.0
+pynput>=1.7.0       # Push-to-detect key tracking (gesture/speech hold keys)
 
 # Feature: Voice Effects
 pedalboard>=0.9.0

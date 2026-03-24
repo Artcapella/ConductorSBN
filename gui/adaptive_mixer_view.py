@@ -38,6 +38,11 @@ def _fmt_time(seconds: float) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
+def _motif_display_name(entry: dict) -> str:
+    """Return the display label for a motif stem entry (custom name or default)."""
+    return entry.get("display_name") or f"{entry['scene_name']} › {entry['stem_id']}"
+
+
 def _load_library_path() -> str:
     try:
         with open(MIXER_CONFIG_PATH, "r") as f:
@@ -90,6 +95,9 @@ class AdaptiveMixerView(ctk.CTkFrame):
         self._poll_job = None
         self._loading = False  # True while a scene is loading in background
 
+        # Character stem — at most one motif stem active at a time via dropdown
+        self._character_stem_key: str | None = None  # active key, or None
+
         self._build_ui()
 
     # ── Public API (called from gesture controller) ───────────────
@@ -122,13 +130,14 @@ class AdaptiveMixerView(ctk.CTkFrame):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(2, weight=1)  # Stems panel expands
 
-        self._build_scene_bar()       # row 0
-        self._build_library_bar()     # row 1
-        self._build_stems_panel()     # row 2
-        self._build_controls_bar()    # row 3
-        self._build_motif_stems_bar() # row 4
-        self._build_status_bar()      # row 5
-        self._build_music_section()   # row 6
+        self._build_scene_bar()          # row 0
+        self._build_library_bar()        # row 1
+        self._build_stems_panel()        # row 2
+        self._build_controls_bar()       # row 3
+        self._build_motif_stems_bar()    # row 4
+        self._build_character_stem_bar() # row 5
+        self._build_status_bar()         # row 6
+        self._build_music_section()      # row 7
 
     def _build_scene_bar(self):
         bar = ctk.CTkFrame(self, corner_radius=10)
@@ -333,9 +342,30 @@ class AdaptiveMixerView(ctk.CTkFrame):
         # Load persisted motif stems config
         self._motif_stems_config: list = self._load_motif_stems_config()
 
+    def _build_character_stem_bar(self):
+        bar = ctk.CTkFrame(self, corner_radius=10)
+        bar.grid(row=5, column=0, sticky="ew", padx=8, pady=3)
+        bar.grid_columnconfigure(2, weight=1)
+
+        ctk.CTkLabel(
+            bar, text="Character Stem:",
+            font=ctk.CTkFont(size=12, weight="bold"),
+        ).grid(row=0, column=0, padx=(14, 8), pady=10, sticky="w")
+
+        self._char_stem_var = tk.StringVar(value="— none —")
+        self._char_stem_dropdown = ctk.CTkComboBox(
+            bar,
+            variable=self._char_stem_var,
+            values=["— none —"],
+            state="readonly",
+            width=280,
+            command=self._on_character_stem_selected,
+        )
+        self._char_stem_dropdown.grid(row=0, column=1, padx=(0, 8), pady=10, sticky="w")
+
     def _build_status_bar(self):
         bar = ctk.CTkFrame(self, corner_radius=10, fg_color=("gray90", "gray17"))
-        bar.grid(row=5, column=0, sticky="ew", padx=8, pady=(3, 8))
+        bar.grid(row=6, column=0, sticky="ew", padx=8, pady=(3, 8))
         bar.grid_columnconfigure(4, weight=1)
 
         self._bpm_var = tk.StringVar(value="BPM: —")
@@ -592,6 +622,66 @@ class AdaptiveMixerView(ctk.CTkFrame):
         except Exception as e:
             print(f"[MixerView] Could not save motif stems config: {e}")
 
+    # ── Character stem ────────────────────────────────────────────
+
+    def _refresh_character_stem_dropdown(self):
+        """Rebuild the character stem dropdown from the current motif stems config."""
+        if not hasattr(self, "_char_stem_dropdown"):
+            return
+
+        options = ["— none —"] + [_motif_display_name(e) for e in self._motif_stems_config]
+        self._char_stem_dropdown.configure(values=options)
+
+        # If the active character stem was removed from the config, clear it
+        if self._character_stem_key is not None:
+            active_keys = set(self._mixer.get_extra_stem_keys()) if self._mixer else set()
+            if self._character_stem_key not in active_keys:
+                self._character_stem_key = None
+                self._char_stem_var.set("— none —")
+
+    def _on_character_stem_selected(self, display: str):
+        """Swap the active character stem when the dropdown selection changes."""
+        if not self._mixer:
+            return
+
+        # Remove the previously active character stem
+        if self._character_stem_key is not None:
+            try:
+                self._mixer.remove_extra_stem(self._character_stem_key)
+            except Exception:
+                pass
+            self._character_stem_key = None
+
+        if display == "— none —":
+            self._refresh_stems()
+            self._refresh_motif_stems()
+            return
+
+        # Find the matching motif config entry by display name
+        entry = next(
+            (e for e in self._motif_stems_config if _motif_display_name(e) == display),
+            None,
+        )
+        if entry is None:
+            return
+
+        key = f"{entry['scene_id']}::{entry['stem_id']}"
+
+        # If a motif button already loaded this stem, adopt it as the character stem
+        # rather than double-loading it
+        active_keys = set(self._mixer.get_extra_stem_keys())
+        if key not in active_keys:
+            try:
+                self._mixer.add_extra_stem(entry["scene_dir"], entry["stem_id"], volume=0.5)
+            except Exception as e:
+                print(f"[MixerView] Could not add character stem: {e}")
+                self._char_stem_var.set("— none —")
+                return
+
+        self._character_stem_key = key
+        self._refresh_stems()
+        self._refresh_motif_stems()
+
     # ── Motif stems population ────────────────────────────────────
 
     def _refresh_motif_stems(self):
@@ -600,6 +690,9 @@ class AdaptiveMixerView(ctk.CTkFrame):
             return
         for w in self._motif_btns_frame.winfo_children():
             w.destroy()
+
+        # Keep character stem dropdown in sync with motif config changes
+        self._refresh_character_stem_dropdown()
 
         if not self._motif_stems_config:
             ctk.CTkLabel(
@@ -613,32 +706,72 @@ class AdaptiveMixerView(ctk.CTkFrame):
 
         for entry in self._motif_stems_config:
             scene_dir = entry["scene_dir"]
-            scene_name = entry["scene_name"]
             stem_id = entry["stem_id"]
             scene_id = entry["scene_id"]
             key = f"{scene_id}::{stem_id}"
             is_active = key in active_keys
 
-            label = f"{scene_name} › {stem_id}"
+            full_label = _motif_display_name(entry)
+            short_label = full_label if len(full_label) <= 13 else full_label[:12] + "…"
             btn = ctk.CTkButton(
                 self._motif_btns_frame,
-                text=label,
-                height=30, width=max(80, len(label) * 8),
+                text=short_label,
+                height=28, width=88,
                 fg_color=("#1565c0", "#0d47a1") if is_active else ("gray30", "gray22"),
                 hover_color=("#0d47a1", "#01579b") if is_active else ("gray22", "gray15"),
                 font=ctk.CTkFont(size=11),
                 command=lambda sd=scene_dir, sid=stem_id, k=key: self._on_motif_stem_click(sd, sid, k),
             )
-            btn.pack(side="left", padx=3, pady=4)
+            btn.pack(side="left", padx=2, pady=4)
             btn.bind("<Button-3>", lambda e, en=entry, k=key: self._motif_stem_context_menu(e, en, k))
 
     def _motif_stem_context_menu(self, event, entry: dict, key: str):
         menu = tk.Menu(self, tearoff=0)
         menu.add_command(
+            label="Rename",
+            command=lambda: self._rename_motif_stem(entry),
+        )
+        menu.add_command(
             label="Delete",
             command=lambda: self._delete_motif_stem(entry, key),
         )
         menu.tk_popup(event.x_root, event.y_root)
+
+    def _rename_motif_stem(self, entry: dict):
+        """Show a small dialog to set a custom display name for a motif stem."""
+        dlg = ctk.CTkToplevel(self)
+        dlg.title("Rename Motif Stem")
+        dlg.geometry("300x130")
+        dlg.resizable(False, False)
+        dlg.grab_set()
+        dlg.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            dlg, text="Display name:",
+            font=ctk.CTkFont(size=12),
+        ).grid(row=0, column=0, padx=20, pady=(16, 4), sticky="w")
+
+        current = entry.get("display_name") or f"{entry['scene_name']} › {entry['stem_id']}"
+        name_var = tk.StringVar(value=current)
+        entry_widget = ctk.CTkEntry(dlg, textvariable=name_var, width=260)
+        entry_widget.grid(row=1, column=0, padx=20, pady=(0, 12))
+        entry_widget.focus_set()
+        entry_widget.select_range(0, "end")
+
+        def _confirm():
+            new_name = name_var.get().strip()
+            if new_name and new_name != f"{entry['scene_name']} › {entry['stem_id']}":
+                entry["display_name"] = new_name
+            else:
+                entry.pop("display_name", None)
+            self._save_motif_stems_config()
+            dlg.destroy()
+            self._refresh_motif_stems()
+
+        ctk.CTkButton(
+            dlg, text="Save", width=100, height=28, command=_confirm,
+        ).grid(row=2, column=0, pady=(0, 12))
+        dlg.bind("<Return>", lambda _: _confirm())
 
     def _delete_motif_stem(self, entry: dict, key: str):
         """Remove a stem from the saved motif stems config (and active mix if playing)."""
@@ -844,6 +977,10 @@ class AdaptiveMixerView(ctk.CTkFrame):
         active_keys = set(self._mixer.get_extra_stem_keys())
         if key in active_keys:
             # Already active — toggle off
+            # If this was the active character stem, clear that state too
+            if key == self._character_stem_key:
+                self._character_stem_key = None
+                self._char_stem_var.set("— none —")
             self._remove_extra_stem(key)
         else:
             try:
@@ -1052,7 +1189,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
             return
 
         outer = ctk.CTkFrame(self, corner_radius=10)
-        outer.grid(row=6, column=0, sticky="nsew", padx=8, pady=(3, 8))
+        outer.grid(row=7, column=0, sticky="nsew", padx=8, pady=(3, 8))
         outer.grid_columnconfigure(0, weight=1)
         outer.grid_rowconfigure(3, weight=1)
 

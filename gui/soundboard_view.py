@@ -56,6 +56,7 @@ class SoundboardView(ctk.CTkFrame):
         self.active = False
         self.listening = False
         self._listen_thread: Thread | None = None
+        self._ptd_speech_active: bool = True  # True = speech processing enabled
         self._cards: dict[str, ctk.CTkFrame] = {}
         self._bindings: dict[str, dict] = {}
         self._sound_cache: dict[str, mixer.Sound] = {}
@@ -219,6 +220,10 @@ class SoundboardView(ctk.CTkFrame):
             return
         if event.widget.winfo_toplevel() != self.winfo_toplevel():
             return
+        # Never fire soundboard/music bindings when Ctrl is held —
+        # those combos are reserved for stem hotkeys.
+        if event.state & 0x4:
+            return
         key = event.keysym.lower()
 
         # Number keys → music tracks
@@ -241,6 +246,33 @@ class SoundboardView(ctk.CTkFrame):
             self._play(self._bindings[key])
             self._flash(key)
 
+    def handle_bare_key(self, key: str):
+        """
+        Called from a global pynput listener (no tkinter event).
+        Plays the bound sound or toggles a music track for the given key string.
+        Fires even when the app window is not focused.
+        """
+        # Number keys → music tracks
+        if key.isdigit() and self.music_controller and self.music_bindings:
+            track_idx = self.music_bindings.get_track_for_key(key)
+            if track_idx is not None:
+                from core.music_controller import PlaybackState
+                library = self.music_controller.library
+                if 0 <= track_idx < len(library):
+                    state = self.music_controller.get_state()
+                    current = self.music_controller.get_current_track()
+                    if (state == PlaybackState.PLAYING and current
+                            and current.source == library[track_idx].source):
+                        self.music_controller.pause()
+                    else:
+                        self.music_controller.play_by_index(track_idx)
+            return
+
+        if key in self._bindings:
+            self._play(self._bindings[key])
+            # Flash the card on the main thread
+            self.after(0, lambda k=key: self._flash(k))
+
     def _flash(self, key: str, color=("#FFD700", "#B8860B")):
         card = self._cards.get(key)
         if not card:
@@ -253,6 +285,10 @@ class SoundboardView(ctk.CTkFrame):
         )
 
     # ── Keyword detection (Vosk) ──────────────────────────────────────
+    def set_ptd_speech(self, enabled: bool):
+        """Gate speech processing behind the PTD speech hold-key."""
+        self._ptd_speech_active = enabled
+
     def _toggle_listen(self):
         if self.listening:
             self._stop_listen()
@@ -317,6 +353,12 @@ class SoundboardView(ctk.CTkFrame):
                     raw = data[:]
                     if not raw:
                         break
+
+                    if not self._ptd_speech_active:
+                        # Speech key not held — drain audio but don't process
+                        rec.AcceptWaveform(raw)
+                        played.clear()
+                        continue
 
                     if rec.AcceptWaveform(raw):
                         text = json.loads(rec.Result()).get("text", "")
