@@ -14,7 +14,16 @@
       "Bash(python -c \"from pynput import keyboard; print\\(''pynput keyboard OK''\\)\")",
       "Read(//c/Users/cayde/**)",
       "Bash(python -c \"import sys; print\\(sys.executable\\)\")",
-      "Bash(python -c \"import cv2; print\\(''cv2 ok''\\)\")"
+      "Bash(python -c \"import cv2; print\\(''cv2 ok''\\)\")",
+      "Bash(python -m py_compile gui/theme_manager.py)",
+      "Bash(python -m py_compile gui/app.py)",
+      "Bash(python -m py_compile gui/gesture_view.py)",
+      "Bash(python -m py_compile gui/soundboard_view.py)",
+      "Bash(python -m py_compile gui/adaptive_mixer_view.py)",
+      "Bash(python -m py_compile gui/keyword_view.py)",
+      "Bash(python -m py_compile gui/effects_view.py)",
+      "Bash(python -c \"from gui.theme_manager import ThemeManager, open_theme_editor; print\\(''''theme_manager imports OK''''\\)\")",
+      "Bash(ls -la \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\\\\dist\\\\ConductorSBN\"\" | head -20 && du -sh \"c:UserscaydeDesktopConductorSBNdistConductorSBN/ \")"
     ],
     "additionalDirectories": [
       "c:\\Users\\cayde\\Desktop\\ConductorSBN"

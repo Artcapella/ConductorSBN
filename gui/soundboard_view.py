@@ -43,7 +43,7 @@ EFFECT_VOICE_COMMANDS = {
 class SoundboardView(ctk.CTkFrame):
     """Soundboard with key bindings and optional live keyword detection."""
 
-    COLS = 5                          # cards per row
+    COLS = 6                          # cards per row
     FLASH_MS = 400                    # highlight duration (ms)
     SB_PATH = "config/soundboard_config.yaml"
 
@@ -57,6 +57,7 @@ class SoundboardView(ctk.CTkFrame):
         self.listening = False
         self._listen_thread: Thread | None = None
         self._ptd_speech_active: bool = True  # True = speech processing enabled
+        self._hotkeys_enabled: bool = True    # True = bare-key soundboard triggers active
         self._cards: dict[str, ctk.CTkFrame] = {}
         self._bindings: dict[str, dict] = {}
         self._sound_cache: dict[str, mixer.Sound] = {}
@@ -94,20 +95,32 @@ class SoundboardView(ctk.CTkFrame):
         bar.grid(row=0, column=0, sticky="ew", padx=5, pady=(5, 3))
 
         self._listen_btn = ctk.CTkButton(
-            bar, text="\U0001F3A4  Start Listening", width=190, height=40,
-            font=ctk.CTkFont(size=13), command=self._toggle_listen,
+            bar, text="\U0001F3A4  Start Listening", width=170, height=36,
+            font=ctk.CTkFont(size=12), command=self._toggle_listen,
         )
-        self._listen_btn.pack(side="left", padx=10, pady=8)
+        self._listen_btn.pack(side="left", padx=8, pady=6)
 
         self._status = ctk.CTkLabel(
-            bar, text="Idle", font=ctk.CTkFont(size=12), text_color="gray60",
+            bar, text="Idle", font=ctk.CTkFont(size=11), text_color="gray60",
         )
-        self._status.pack(side="left", padx=15)
+        self._status.pack(side="left", padx=10)
+
+        # Hotkey toggle — also toggled globally by Alt key
+        ctk.CTkLabel(
+            bar, text="Hotkeys  Alt",
+            font=ctk.CTkFont(size=11), text_color="gray60",
+        ).pack(side="left", padx=(16, 4))
+        self._hotkey_switch = ctk.CTkSwitch(
+            bar, text="", width=40,
+            command=self._on_hotkey_switch,
+        )
+        self._hotkey_switch.select()   # on by default
+        self._hotkey_switch.pack(side="left")
 
         ctk.CTkButton(
-            bar, text="＋ Add Binding", width=150, height=40,
+            bar, text="＋ Add Binding", width=130, height=36,
             command=self._open_add_dialog,
-        ).pack(side="right", padx=10, pady=8)
+        ).pack(side="right", padx=8, pady=6)
 
         # -- Card grid --
         self._grid = ctk.CTkScrollableFrame(self)
@@ -130,7 +143,7 @@ class SoundboardView(ctk.CTkFrame):
         self._cards.clear()
 
         for c in range(self.COLS):
-            self._grid.grid_columnconfigure(c, weight=1, minsize=145)
+            self._grid.grid_columnconfigure(c, weight=1, minsize=120)
 
         for idx, (key, bind) in enumerate(self._bindings.items()):
             r, c = divmod(idx, self.COLS)
@@ -140,7 +153,7 @@ class SoundboardView(ctk.CTkFrame):
 
     def _make_card(self, key: str, bind: dict) -> ctk.CTkFrame:
         card = ctk.CTkFrame(
-            self._grid, width=145, height=125, corner_radius=10,
+            self._grid, width=120, height=105, corner_radius=10,
             border_width=2, border_color=("gray70", "gray30"),
         )
         card.grid_propagate(False)
@@ -148,23 +161,23 @@ class SoundboardView(ctk.CTkFrame):
 
         ctk.CTkLabel(
             card, text=key.upper(),
-            font=ctk.CTkFont(size=22, weight="bold"),
-        ).grid(row=0, column=0, pady=(14, 2))
+            font=ctk.CTkFont(size=18, weight="bold"),
+        ).grid(row=0, column=0, pady=(10, 2))
 
         name = bind.get("name", bind.get("file", ""))
-        display = (name[:18] + "\u2026") if len(name) > 20 else name
+        display = (name[:14] + "\u2026") if len(name) > 15 else name
         ctk.CTkLabel(
-            card, text=display, font=ctk.CTkFont(size=10),
+            card, text=display, font=ctk.CTkFont(size=9),
         ).grid(row=1, column=0, pady=1)
 
         btns = ctk.CTkFrame(card, fg_color="transparent")
-        btns.grid(row=2, column=0, pady=(4, 8))
+        btns.grid(row=2, column=0, pady=(3, 6))
         ctk.CTkButton(
-            btns, text="\U0001F50A", width=32, height=26,
+            btns, text="\U0001F50A", width=28, height=22,
             command=lambda b=bind: self._play(b),
         ).pack(side="left", padx=2)
         ctk.CTkButton(
-            btns, text="\u2715", width=32, height=26,
+            btns, text="\u2715", width=28, height=22,
             fg_color="#c62828", hover_color="#b71c1c",
             command=lambda k=key: self._remove(k),
         ).pack(side="left", padx=2)
@@ -215,6 +228,8 @@ class SoundboardView(ctk.CTkFrame):
             self._stop_listen()
 
     def _on_key(self, event):
+        if not self._hotkeys_enabled:
+            return
         # Don't intercept typing in entry fields / combo boxes
         if isinstance(event.widget, tk.Entry):
             return
@@ -252,6 +267,8 @@ class SoundboardView(ctk.CTkFrame):
         Plays the bound sound or toggles a music track for the given key string.
         Fires even when the app window is not focused.
         """
+        if not self._hotkeys_enabled:
+            return
         # Number keys → music tracks
         if key.isdigit() and self.music_controller and self.music_bindings:
             track_idx = self.music_bindings.get_track_for_key(key)
@@ -285,6 +302,18 @@ class SoundboardView(ctk.CTkFrame):
         )
 
     # ── Keyword detection (Vosk) ──────────────────────────────────────
+    def toggle_hotkeys(self):
+        """Flip the hotkeys-enabled flag and sync the switch. Called by Alt key."""
+        self._hotkeys_enabled = not self._hotkeys_enabled
+        if self._hotkeys_enabled:
+            self._hotkey_switch.select()
+        else:
+            self._hotkey_switch.deselect()
+
+    def _on_hotkey_switch(self):
+        """Called when the switch is toggled manually in the UI."""
+        self._hotkeys_enabled = bool(self._hotkey_switch.get())
+
     def set_ptd_speech(self, enabled: bool):
         """Gate speech processing behind the PTD speech hold-key."""
         self._ptd_speech_active = enabled

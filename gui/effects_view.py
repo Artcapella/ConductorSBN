@@ -62,10 +62,10 @@ class EffectsView(ctk.CTkFrame):
         # Enable toggle
         self._enabled_var = tk.BooleanVar(value=False)
         self._enable_btn = ctk.CTkButton(
-            bar, text="🎙 Enable Voice FX", width=180, height=40,
+            bar, text="🎙 Enable Voice FX", width=180, height=36,
             font=ctk.CTkFont(size=13),
             command=self._toggle_fx)
-        self._enable_btn.grid(row=0, column=0, padx=12, pady=10)
+        self._enable_btn.grid(row=0, column=0, padx=10, pady=8)
 
         # Status
         self._status_var = tk.StringVar(value="Inactive")
@@ -106,15 +106,15 @@ class EffectsView(ctk.CTkFrame):
             r, c = divmod(i, 2)
             btn = ctk.CTkButton(
                 preset_grid,
-                text=f"{label}\n",
-                height=60,
+                text=label,
+                height=44,
                 fg_color=("gray80", "gray25"),
                 hover_color=("gray70", "gray35"),
                 text_color=color,
                 font=ctk.CTkFont(size=13, weight="bold"),
                 command=lambda p=preset: self._select_preset(p),
             )
-            btn.grid(row=r, column=c, padx=4, pady=4, sticky="ew")
+            btn.grid(row=r, column=c, padx=4, pady=3, sticky="ew")
             self._preset_btns[preset] = btn
 
         # Dry/Wet slider

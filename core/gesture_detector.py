@@ -320,12 +320,15 @@ class StemHotkeyManager:
         on_stem_toggle: Optional[Callable[[int], None]] = None,
         on_pause_toggle: Optional[Callable[[], None]] = None,
         on_bare_key: Optional[Callable[[str], None]] = None,
+        on_alt_press: Optional[Callable[[], None]] = None,
     ):
         self._on_stem_toggle = on_stem_toggle
         self._on_pause_toggle = on_pause_toggle
         # Called with a lowercase key string for every non-modifier key press
         # when Ctrl is NOT held — used for global soundboard hotkeys.
         self._on_bare_key = on_bare_key
+        # Called on any Alt key press — used to toggle soundboard hotkeys.
+        self._on_alt_press = on_alt_press
         self._ctrl_held: bool = False
         self._lock = Lock()
         # Mutable copies so set_stem_key / set_pause_key are thread-safe
@@ -390,10 +393,16 @@ class StemHotkeyManager:
                 _kb.Key.cmd, _kb.Key.caps_lock,
             }
 
+            _ALT_KEYS = {_kb.Key.alt_l, _kb.Key.alt_r}
+
             def on_press(key):
                 if key in _CTRL_KEYS:
                     with self._lock:
                         self._ctrl_held = True
+                    return
+                if key in _ALT_KEYS:
+                    if self._on_alt_press:
+                        self._on_alt_press()
                     return
                 if key in _MODIFIER_KEYS:
                     return

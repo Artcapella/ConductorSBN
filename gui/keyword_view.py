@@ -58,8 +58,8 @@ class KeywordView(ctk.CTkFrame):
 
         ctk.CTkLabel(
             panel, text="Keywords",
-            font=ctk.CTkFont(size=18, weight="bold"),
-        ).grid(row=0, column=0, columnspan=2, sticky="w", padx=15, pady=(15, 5))
+            font=ctk.CTkFont(size=14, weight="bold"),
+        ).grid(row=0, column=0, columnspan=2, sticky="w", padx=15, pady=(12, 4))
 
         # Search + Add bar
         toolbar = ctk.CTkFrame(panel, fg_color="transparent")
@@ -136,8 +136,8 @@ class KeywordView(ctk.CTkFrame):
                       command=self._browse).grid(row=0, column=1)
 
         self._play_btn = ctk.CTkButton(
-            form, text="\U0001F50A  Play Sound", height=42,
-            font=ctk.CTkFont(size=14), command=self._play,
+            form, text="\U0001F50A  Play Sound", height=32,
+            font=ctk.CTkFont(size=13), command=self._play,
         )
         self._play_btn.grid(row=r, column=0, padx=20, pady=(10, 6)); r += 1
 
@@ -147,11 +147,11 @@ class KeywordView(ctk.CTkFrame):
         actions.grid_columnconfigure(1, weight=1)
         ctk.CTkButton(
             actions, text="Save", fg_color="#2e7d32", hover_color="#1b5e20",
-            command=self._save,
+            height=32, command=self._save,
         ).grid(row=0, column=0, sticky="ew", padx=(0, 5))
         ctk.CTkButton(
             actions, text="Delete", fg_color="#c62828", hover_color="#b71c1c",
-            command=self._delete,
+            height=32, command=self._delete,
         ).grid(row=0, column=1, sticky="ew", padx=(5, 0))
 
     # ── List helpers ──────────────────────────────────────────────────

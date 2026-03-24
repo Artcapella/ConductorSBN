@@ -12,6 +12,7 @@ from gui.soundboard_view import SoundboardView
 from gui.gesture_view import GestureView
 from gui.effects_view import EffectsView
 from gui.adaptive_mixer_view import AdaptiveMixerView
+from gui.theme_manager import ThemeManager, open_theme_editor
 
 from core.music_controller import create_music_controller, MusicBindingManager
 from core.gesture_detector import GestureDetector, GestureEvent, HAS_MEDIAPIPE, StemHotkeyManager
@@ -37,11 +38,13 @@ class ConductorApp(ctk.CTk):
     _ACTIVE_COLOR = ("#3a7ebf", "#1f538d")
     _INACTIVE_COLOR = "transparent"
 
-    def __init__(self):
+    def __init__(self, theme_manager: ThemeManager | None = None):
         super().__init__()
         self.title("ConductorSBN")
         self.geometry("1150x700")
         self.minsize(920, 520)
+
+        self._theme_manager = theme_manager or ThemeManager()
 
         mixer.init()
         mixer.set_num_channels(32)
@@ -81,6 +84,7 @@ class ConductorApp(ctk.CTk):
             on_bare_key=lambda key: self.after(
                 0, lambda k=key: self._sb_view.handle_bare_key(k)
             ),
+            on_alt_press=lambda: self.after(0, self._sb_view.toggle_hotkeys),
         )
 
         # ── Layout ─────────────────────────────────────────────────
@@ -149,16 +153,58 @@ class ConductorApp(ctk.CTk):
         )
         self._mixer_btn.grid(row=5, column=0, padx=15, pady=4)
 
-        # Theme picker at bottom
-        ctk.CTkLabel(sb, text="Theme:", font=ctk.CTkFont(size=11)).grid(
-            row=7, column=0, padx=18, pady=(0, 2), sticky="w",
+        # ── Theme section at bottom ────────────────────────────────
+        theme_sep = ctk.CTkFrame(sb, height=1, fg_color=("gray75", "gray30"))
+        theme_sep.grid(row=7, column=0, sticky="ew", padx=12, pady=(0, 6))
+
+        ctk.CTkLabel(
+            sb, text="Theme:",
+            font=ctk.CTkFont(size=11),
+        ).grid(row=8, column=0, padx=18, pady=(0, 2), sticky="w")
+
+        theme_row = ctk.CTkFrame(sb, fg_color="transparent")
+        theme_row.grid(row=9, column=0, padx=10, pady=(0, 4), sticky="ew")
+        theme_row.grid_columnconfigure(0, weight=1)
+
+        self._theme_var = ctk.StringVar(value=self._theme_manager._current_name)
+        self._theme_menu = ctk.CTkOptionMenu(
+            theme_row,
+            values=self._theme_manager.all_names(),
+            variable=self._theme_var,
+            width=122,
+            font=ctk.CTkFont(size=10),
+            command=self._on_theme_change,
         )
-        menu = ctk.CTkOptionMenu(
-            sb, values=["Dark", "Light", "System"], width=145,
-            command=lambda v: ctk.set_appearance_mode(v),
+        self._theme_menu.grid(row=0, column=0, sticky="ew", padx=(0, 3))
+
+        ctk.CTkButton(
+            theme_row, text="✏", width=28, height=26,
+            font=ctk.CTkFont(size=12),
+            command=self._open_theme_editor,
+        ).grid(row=0, column=1)
+
+        # Notification label (hidden until theme change)
+        self._theme_notify_lbl = ctk.CTkLabel(
+            sb, text="",
+            font=ctk.CTkFont(size=9),
+            text_color="orange",
         )
-        menu.set("Dark")
-        menu.grid(row=8, column=0, padx=18, pady=(0, 20))
+        self._theme_notify_lbl.grid(row=10, column=0, padx=12, pady=(0, 12))
+
+    def _on_theme_change(self, name: str):
+        self._theme_manager.apply(name)
+        self._theme_manager.save_theme_preference(name)
+        self._theme_notify_lbl.configure(text="Restart for full effect")
+        self.after(3000, lambda: self._theme_notify_lbl.configure(text=""))
+
+    def _open_theme_editor(self):
+        def on_apply(name: str):
+            # Refresh option menu values (user may have added a new theme)
+            self._theme_menu.configure(values=self._theme_manager.all_names())
+            self._theme_var.set(name)
+            self._on_theme_change(name)
+
+        open_theme_editor(self, self._theme_manager, on_apply)
 
     # ── Content area ──────────────────────────────────────────────
     def _build_content(self):
@@ -504,7 +550,10 @@ class _NoOpDetector:
 
 
 def main():
-    ctk.set_appearance_mode("dark")
-    ctk.set_default_color_theme("blue")
-    app = ConductorApp()
+    # Initialize theme manager and apply saved theme BEFORE creating any CTK widgets
+    theme_manager = ThemeManager()
+    saved_theme = theme_manager.load_saved_theme_name()
+    theme_manager.apply(saved_theme)
+
+    app = ConductorApp(theme_manager=theme_manager)
     app.mainloop()

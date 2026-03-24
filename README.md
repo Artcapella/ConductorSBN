@@ -1,68 +1,168 @@
 # ConductorSBN
 
-A speech-reactive soundboard application built for tabletop RPG game masters (and anyone who wants real-time ambient audio control). ConductorSBN listens to your microphone for spoken keywords and automatically triggers matching sound effects — or lets you fire them manually via keyboard shortcuts in a visual grid interface.
+**A real-time, gesture-driven audio performance tool for tabletop RPG game masters and live storytellers.**
+
+ConductorSBN puts a full audio control system at your fingertips — literally. Using your webcam, it reads hand gestures via computer vision to mix multi-track music in real time: raise an index finger to fade in the bass, close your fist to cut everything, rotate your hand to sweep the master volume. Alongside gesture control, it offers a speech-reactive soundboard, real-time voice DSP effects, and a multi-track adaptive music mixer — all in a single, compact dark-themed desktop application.
+
+> Built as a personal tool for tabletop RPG sessions. Designed to be used with one hand while GMing with the other.
 
 ---
 
-## Features
+## Highlights
 
-### Speech Recognition (Offline)
-- Uses [Vosk](https://alphacephei.com/vosk/) for fully offline, real-time speech recognition
-- No internet connection required during use
-- Detects keywords from your speech and instantly plays the mapped sound
-- Prevents the same sound from retriggering mid-phrase
+| Capability | Technology |
+|---|---|
+| Real-time hand gesture recognition | MediaPipe HandLandmarker (ML model, no training required) |
+| Per-finger stem mixing | Rule-based landmark geometry classifier |
+| Offline speech recognition | Vosk (fully local, no API key) |
+| Multi-track audio mixing | sounddevice OutputStream + custom fade engine |
+| Global hotkeys (no focus required) | pynput OS-level keyboard listener |
+| Real-time voice DSP | pedalboard (Spotify's audio effects library) |
+| Persistent theme system | CTK color theme JSON + YAML user config |
 
-### Soundboard View
-- Visual grid of sound cards, each bound to a keyboard key (A–Z)
-- Press a key or click the play button to fire a sound
-- Cards flash when triggered (manually or via speech)
-- Toggle live keyword detection on/off from the soundboard
-- Add or remove key bindings through a simple dialog
+---
+
+## Feature Overview
+
+### Hand Gesture Control
+Powered by Google's MediaPipe HandLandmarker model with a custom rule-based classifier — no ML training needed, runs fully offline.
+
+- **Open palm** → fade all stems in to their scene-default volumes
+- **Fist** → fade all stems out (cut the music)
+- **Individual finger raise** → fade in the mapped stem (index → bass, middle → drums, ring → guitar, pinky → other, thumb → piano)
+- **Individual finger lower** → fade out the mapped stem
+- **Hand rotation** → continuously adjusts master volume (palm-up = louder, palm-down = softer)
+- **Push-to-Detect gate**: hold **Left Ctrl** to enable gesture capture — prevents accidental triggers while typing
+- Gestures are processed on a background thread; all mixer commands are dispatched to the main thread via `after(0, ...)` for thread safety
+
+### Adaptive Music Mixer
+A stem-based mixing engine built from scratch on top of `sounddevice` with sub-25ms audio latency.
+
+- Loads "scene" directories containing separated stem files (bass, drums, guitar, vocals, etc.)
+- Per-stem volume sliders with real-time fade (configurable fade duration)
+- Master volume and intensity controls
+- Optional master effects chain (Reverb via pedalboard, gracefully disabled if unavailable)
+- Beat clock with configurable BPM and time signature
+- Scene browser with library path configuration
+- **Motif stems**: add persistent cross-scene stems that stay loaded regardless of scene changes — right-click to rename with custom display names
+- **Character stem**: a single exclusive slot from your motif collection — selecting a new one auto-removes the previous, designed for NPC musical themes
+- Stem slot assignments auto-populate from stem filename keywords (bass/drum/guitar/etc.) with keyword-based fuzzy matching
+
+### Global Hotkeys
+Hotkeys fire even when the app is not the focused window — essential for use alongside other tools at the table.
+
+- **Ctrl + key**: toggle (fade in/out) a mapped stem by name, shown directly next to each stem control
+- **Bare key presses**: trigger soundboard sounds without needing the app in focus
+- Implemented via `pynput`'s OS-level keyboard listener running on a dedicated background thread; all callbacks routed to the main thread
+
+### Soundboard
+- Visual grid of up to 26 sound cards, each bound to a keyboard key (A–Z)
+- Hotkeys work globally — no need to click the app window first
+- Cards flash when triggered (manually or via speech recognition)
+- Add/remove bindings through a dialog; all config auto-saved to YAML
+
+### Speech-Reactive Sound Triggers
+- Offline keyword detection via [Vosk](https://alphacephei.com/vosk/) — no internet, no API key
+- Speaks a keyword → matching sound effect fires instantly
+- Configurable keyword-to-sound mappings with per-sound volume
+- Built-in de-duplicate guard prevents the same sound retriggering mid-phrase
+- Toggle listening on/off independently of the soundboard
+
+### Real-Time Voice Effects
+Live microphone DSP processing via [pedalboard](https://github.com/spotify/pedalboard) (Spotify's open-source audio library), with graceful fallback to NumPy-based processing if unavailable.
+
+- **TUNNEL** — tight, echoey reverb
+- **CATHEDRAL** — large hall reverb with long tail
+- **CHOIR** — layered chorus effect
+- **DEMON** — pitch shift down with distortion
+- **WHISPER** — low-pass filtered, intimate tone
+- **UNDERWATER** — heavy low-pass with chorus
+- Full-duplex sounddevice stream; latency-optimized for real-time use
+
+### Visual Theme System
+9 built-in themes plus a live theme editor for custom palettes.
+
+- **Steel Blue · Dark / Light** (default)
+- **Forest · Dark / Light**
+- **Crimson · Dark**
+- **Amethyst · Dark**
+- **Sunset · Dark**
+- **Monochrome · Dark / Light**
+- Custom themes: pick accent, hover, success, and danger colors via color picker; saved to `config/themes/user_themes.yaml`
+- Theme preference persists across sessions
+- Theme must be applied before widgets are created; enforced in `main()` before `ConductorApp` instantiation
 
 ### Keyword Editor
-- Browse and search all 100+ configured keyword-to-sound mappings
-- Add new keywords, assign sound files via file browser, and set per-sound volume
-- Preview sounds directly in the editor
+- Browse, search, add, and remove all keyword-to-sound mappings
+- Assign sounds via file browser with live preview
+- Per-sound volume control
 - All changes auto-save to `config/sound_config.yaml`
-
-### Audio Playback
-- Powered by `pygame.mixer`
-- Supports MP3, WAV, and OGG formats
-- Sounds play in background threads — no blocking, overlapping playback supported
-- Global volume control and per-sound base volume
-- Voice commands: say **"louder"** or **"softer"** to adjust global volume on the fly
 
 ---
 
-## Project Structure
+## Architecture
 
 ```
 ConductorSBN/
-├── main.py                        # CLI-only speech recognition mode
-├── gui_main.py                    # GUI entry point (recommended)
-├── requirements.txt
-├── config/
-│   ├── sound_config.yaml         # Keyword → sound file + volume mappings
-│   └── soundboard_config.yaml    # Keyboard key → sound bindings
+├── main.py                          # CLI speech-only mode
+├── gui_main.py                      # GUI entry point
 ├── core/
-│   ├── sound_manager.py          # Sound loading and threaded playback
-│   ├── speech_processor.py       # Speech recognition via Google API (CLI mode)
-│   └── volume_controller.py      # Volume fade animations
+│   ├── gesture_detector.py          # MediaPipe HandLandmarker + gesture classifier
+│   │                                # + StemHotkeyManager (pynput global listener)
+│   │                                # + PushToDetectManager
+│   ├── music_controller.py          # Background music playback with fade
+│   ├── voice_effects.py             # Real-time DSP via pedalboard / numpy
+│   ├── sound_manager.py             # Threaded sound effect playback
+│   ├── speech_processor.py          # Vosk offline speech recognition
+│   └── volume_controller.py         # Volume fade animation
+├── adaptive_mixer/
+│   ├── mixer.py                     # sounddevice OutputStream mixing engine
+│   ├── stem_player.py               # Per-stem looping audio player with fade
+│   ├── scene_manager.py             # Scene directory discovery and loading
+│   ├── beat_clock.py                # BPM/time-signature clock
+│   ├── gesture_controller.py        # Gesture → mixer command translation
+│   └── keyboard_controller.py       # Keyboard → mixer command translation
 ├── gui/
-│   ├── app.py                    # Root window and sidebar navigation
-│   ├── keyword_view.py           # Keyword editor interface
-│   └── soundboard_view.py        # Soundboard grid + Vosk listening
-├── sounds/                        # ~70 fantasy-themed MP3/WAV sound effects
-└── vosk-model-small-en-us-0.15/  # Bundled offline speech model
+│   ├── app.py                       # Root window, sidebar, subsystem wiring
+│   ├── adaptive_mixer_view.py       # Stem mixer UI (sliders, scenes, motifs)
+│   ├── gesture_view.py              # Gesture config, stem↔finger mapping
+│   ├── soundboard_view.py           # Sound card grid
+│   ├── effects_view.py              # Voice effects presets
+│   ├── keyword_view.py              # Keyword editor
+│   ├── music_view.py                # Background music library
+│   └── theme_manager.py             # Theme system + live editor
+├── config/
+│   ├── sound_config.yaml            # Keyword → sound mappings
+│   ├── soundboard_config.yaml       # Key → sound bindings
+│   ├── motif_stems.yaml             # Persisted motif stem assignments
+│   ├── mixer_config.yaml            # Music library path
+│   └── themes/                      # User theme persistence
+├── models/
+│   └── hand_landmarker.task         # MediaPipe model (auto-downloaded)
+├── assets/music/scenes/             # Stem directories (scene.json + WAV stems)
+└── sounds/                          # ~70 fantasy-themed sound effects (MP3/WAV)
 ```
+
+### Key Design Decisions
+
+**Lazy MediaPipe import** — importing mediapipe at module level triggers matplotlib's docstring parser, which hangs on Python 3.13 due to a regex bug. The import is deferred to the background thread's first `start()` call so app startup is instant.
+
+**Dual hotkey system** — both `pynput` (OS-level, works without focus) and tkinter `bind_all` (catches events within the app) handle Ctrl+key combos. Bare-key soundboard triggers use pynput exclusively for the global-focus guarantee.
+
+**Thread safety model** — all gesture and hotkey callbacks run on background threads. Every callback dispatches to the tkinter main thread via `self.after(0, ...)` before touching any UI state or mixer state.
+
+**Stem classification** — the finger gesture classifier separates thumb detection from the other four fingers entirely. The thumb tip naturally floats above the wrist threshold when other fingers are raised, which caused false positives in a unified check. Treating it as a separate detection path (only checked when no other finger is active) eliminated the issue without any threshold tuning.
+
+**CTK theme timing** — CustomTkinter requires `set_default_color_theme()` to be called before any widget is instantiated. `ThemeManager.apply()` is called in `main()` before `ConductorApp()` is constructed.
 
 ---
 
 ## Prerequisites
 
-- Python 3.8 or newer
-- A working microphone
-- **Windows only:** [Microsoft Visual C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) (required if any audio packages need to compile from source)
+- Python 3.10 or newer (3.13 supported)
+- A working webcam (for gesture control)
+- A working microphone (for speech recognition and voice effects)
+- Windows 10/11 (primary development platform)
 
 ---
 
@@ -72,107 +172,79 @@ ConductorSBN/
 python -m pip install -r requirements.txt
 ```
 
-**Python dependencies:**
-- `pygame` — audio mixing and playback
-- `vosk` — offline speech recognition
-- `sounddevice` — microphone input (PortAudio-based)
-- `PyYAML` — config file parsing
-- `numpy` — audio data handling
-- `SpeechRecognition` — alternative speech backend (CLI mode)
+**Core dependencies:**
 - `customtkinter` — modern GUI framework
-- `darkdetect` — OS dark/light theme detection
+- `pygame` — soundboard audio playback
+- `sounddevice` — low-latency audio I/O for mixer and voice effects
+- `vosk` — offline speech recognition
+- `mediapipe` — hand landmark detection
+- `opencv-python` — webcam capture
+- `pynput` — OS-level global keyboard listener
+- `PyYAML` — config persistence
+- `numpy` — audio buffer math
 
-### PyAudio (optional, Windows)
-
-Some microphone backends require PyAudio. The easiest install methods on Windows:
-
-```bash
-pip install pipwin
-pipwin install pyaudio
-```
-
-Or download a prebuilt wheel matching your Python version from https://www.lfd.uci.edu/~gohlke/pythonlibs/ and install with `pip install <wheel-file>`.
-
-### PortAudio
-
-`sounddevice` depends on PortAudio. The pip wheel for Windows normally bundles the required binaries. If you encounter errors, install Visual C++ Build Tools and retry.
+**Optional (gracefully disabled if missing):**
+- `pedalboard` — Spotify's audio DSP library for voice effects and mixer reverb
 
 ---
 
-## Running the App
-
-### GUI Mode (recommended)
+## Running
 
 ```bash
 python gui_main.py
 ```
 
-Opens a modern dark-themed window with a sidebar to switch between the **Keyword Editor** and **Soundboard** views. Includes a theme selector (Dark / Light / System).
-
-### CLI Mode
-
-```bash
-python main.py
-```
-
-Runs in the terminal only. Listens for keywords and plays sounds based on `config/sound_config.yaml`. No soundboard, no GUI. Press `Ctrl+C` to quit.
-
----
-
-## Configuration
-
-### Keyword Mappings — `config/sound_config.yaml`
-
-Maps spoken keywords to sound files and volumes. Over 100 fantasy-themed entries are included out of the box (sword clashes, fireballs, roars, healing chimes, thunder, and more).
-
-```yaml
-sword clash:
-  filename: sounds/sword-clash-241729.mp3
-  volume: 0.8
-
-fireball:
-  filename: sounds/fireball.mp3
-  volume: 1.0
-```
-
-Edit this file directly or use the **Keyword Editor** in the GUI.
-
-### Key Bindings — `config/soundboard_config.yaml`
-
-Maps keyboard keys to sounds for manual triggering in the Soundboard view.
-
-```yaml
-a:
-  sound_name: attack hit
-  filename: sounds/hit.mp3
-
-c:
-  sound_name: counterspell
-  filename: sounds/counterspell.mp3
-```
-
-Managed through the **Soundboard** tab's "Add Binding" dialog.
-
----
-
-## Vosk Speech Model
-
-The small English model (`vosk-model-small-en-us-0.15`) is included in this repository. It is used by the GUI soundboard's live listening mode.
-
-To use a different language or a larger/more accurate model:
-1. Download a model from https://alphacephei.com/vosk/models
-2. Extract it under `vosk-model-small-en-us-0.15/` or update the model path in `gui/soundboard_view.py`
+Or on Windows, double-click `run.bat`.
 
 ---
 
 ## Quick Start
 
-```bash
-python -m pip install -r requirements.txt
-python gui_main.py
-```
+1. Launch the app — the **Adaptive Mixer** tab opens by default
+2. Select a scene from the dropdown and click **Play**
+3. Switch to the **Gestures** tab and assign stems to finger slots
+4. Hold **Left Ctrl** and raise a finger in front of your webcam to fade a stem
+5. Switch to the **Soundboard** tab, press a bound key to fire a sound effect
+6. Try the **Voice FX** tab to apply a real-time voice preset to your mic
 
-1. Open the **Soundboard** tab and click **Start Listening**
-2. Speak a keyword (e.g., *"sword clash"*) — the matching card flashes and the sound plays
-3. Press a bound key (e.g., `A`) to trigger a sound manually
-4. Open the **Keywords** tab to add or edit mappings and preview sounds
+---
+
+## Configuration
+
+### Scenes — `assets/music/scenes/<scene-name>/`
+
+Each scene is a directory containing:
+- `scene.json` — BPM, key, stem metadata, default volumes
+- One WAV file per stem (e.g., `bass.wav`, `drums.wav`, `vocals.wav`)
+
+Stems are auto-assigned to finger slots by matching filename keywords (`bass`, `drum`, `guitar`, `vocal`, etc.).
+
+### Motif Stems — `config/motif_stems.yaml`
+
+Persists cross-scene stems with optional custom display names. Right-click any motif button in the UI to rename it.
+
+### Soundboard — `config/soundboard_config.yaml`
+
+Key → sound mappings managed through the Soundboard tab's "Add Binding" dialog.
+
+### Keyword Mappings — `config/sound_config.yaml`
+
+Over 100 fantasy-themed entries included (fireballs, sword clashes, spells, ambience). Managed through the Keywords tab or edited directly.
+
+---
+
+## Gesture Reference
+
+| Gesture | Action |
+|---|---|
+| Open palm (all fingers up) | Fade all stems in |
+| Closed fist | Fade all stems out |
+| Index finger up | Fade in bass stem |
+| Middle finger up | Fade in drums stem |
+| Ring finger up | Fade in guitar stem |
+| Pinky finger up | Fade in other stem |
+| Thumb up (alone) | Fade in piano stem |
+| Any finger pointed down | Fade out that stem |
+| Hand rotate palm-up | Increase master volume |
+| Hand rotate palm-down | Decrease master volume |
+| Hold Left Ctrl | Enable gesture capture (push-to-detect) |

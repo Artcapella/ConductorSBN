@@ -128,16 +128,15 @@ class AdaptiveMixerView(ctk.CTkFrame):
 
     def _build_ui(self):
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(2, weight=1)  # Stems panel expands
+        self.grid_rowconfigure(2, weight=0)
 
-        self._build_scene_bar()          # row 0
-        self._build_library_bar()        # row 1
-        self._build_stems_panel()        # row 2
-        self._build_controls_bar()       # row 3
-        self._build_motif_stems_bar()    # row 4
-        self._build_character_stem_bar() # row 5
-        self._build_status_bar()         # row 6
-        self._build_music_section()      # row 7
+        self._build_scene_bar()                  # row 0
+        self._build_library_bar()               # row 1
+        self._build_stems_panel()               # row 2
+        self._build_controls_bar()              # row 3
+        self._build_motif_and_character_bar()   # row 4 (combined)
+        self._build_status_bar()                # row 5
+        self._build_music_section()             # row 6
 
     def _build_scene_bar(self):
         bar = ctk.CTkFrame(self, corner_radius=10)
@@ -147,7 +146,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
         ctk.CTkLabel(
             bar, text="Scene:",
             font=ctk.CTkFont(size=12, weight="bold"),
-        ).grid(row=0, column=0, padx=(14, 6), pady=10)
+        ).grid(row=0, column=0, padx=(10, 4), pady=6)
 
         self._scene_var = tk.StringVar(value="— no scenes found —")
         self._scene_dropdown = ctk.CTkComboBox(
@@ -158,7 +157,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
             width=320,
             command=self._on_scene_dropdown,
         )
-        self._scene_dropdown.grid(row=0, column=1, padx=6, pady=10, sticky="w")
+        self._scene_dropdown.grid(row=0, column=1, padx=4, pady=6, sticky="w")
 
         # Scene metadata label (BPM, key, stems)
         self._scene_meta_var = tk.StringVar(value="")
@@ -168,25 +167,25 @@ class AdaptiveMixerView(ctk.CTkFrame):
         ).grid(row=0, column=2, padx=8)
 
         btn_frame = ctk.CTkFrame(bar, fg_color="transparent")
-        btn_frame.grid(row=0, column=3, padx=(0, 14), pady=10)
+        btn_frame.grid(row=0, column=3, padx=(0, 10), pady=6)
 
         self._play_btn = ctk.CTkButton(
-            btn_frame, text="⏵  Play", width=80, height=30,
+            btn_frame, text="⏵  Play", width=74, height=28,
             fg_color=("#2e7d32", "#1b5e20"), hover_color=("#1b5e20", "#0a3a00"),
             command=self._play,
         )
-        self._play_btn.pack(side="left", padx=3)
+        self._play_btn.pack(side="left", padx=2)
 
         self._stop_btn = ctk.CTkButton(
-            btn_frame, text="⏹  Stop", width=80, height=30,
+            btn_frame, text="⏹  Stop", width=74, height=28,
             fg_color=("gray35", "gray25"), hover_color=("gray25", "gray15"),
             command=self._stop,
         )
-        self._stop_btn.pack(side="left", padx=3)
+        self._stop_btn.pack(side="left", padx=2)
 
         # Timeline row (row 1 of the scene bar frame)
         tl = ctk.CTkFrame(bar, fg_color="transparent")
-        tl.grid(row=1, column=0, columnspan=4, sticky="ew", padx=14, pady=(0, 10))
+        tl.grid(row=1, column=0, columnspan=4, sticky="ew", padx=10, pady=(0, 6))
         tl.grid_columnconfigure(1, weight=1)
 
         self._timeline_pos_var = tk.StringVar(value="0:00")
@@ -217,24 +216,24 @@ class AdaptiveMixerView(ctk.CTkFrame):
 
         ctk.CTkLabel(
             bar, text="Library:",
-            font=ctk.CTkFont(size=11), text_color="gray55",
-        ).grid(row=0, column=0, padx=(14, 6), pady=7)
+            font=ctk.CTkFont(size=10), text_color="gray55",
+        ).grid(row=0, column=0, padx=(10, 4), pady=5)
 
         self._lib_path_var = tk.StringVar(value=_load_library_path())
         ctk.CTkLabel(
             bar, textvariable=self._lib_path_var,
-            font=ctk.CTkFont(size=11), text_color="gray55", anchor="w",
-        ).grid(row=0, column=1, sticky="ew", padx=4, pady=7)
+            font=ctk.CTkFont(size=10), text_color="gray55", anchor="w",
+        ).grid(row=0, column=1, sticky="ew", padx=4, pady=5)
 
         ctk.CTkButton(
-            bar, text="Browse", width=70, height=26,
+            bar, text="Browse", width=62, height=24,
             command=self._browse_library,
-        ).grid(row=0, column=2, padx=4, pady=7)
+        ).grid(row=0, column=2, padx=3, pady=5)
 
         ctk.CTkButton(
-            bar, text="Rescan", width=70, height=26,
+            bar, text="Rescan", width=62, height=24,
             command=self._rescan_and_refresh,
-        ).grid(row=0, column=3, padx=(0, 14), pady=7)
+        ).grid(row=0, column=3, padx=(0, 10), pady=5)
 
     def _build_stems_panel(self):
         outer = ctk.CTkFrame(self, corner_radius=10)
@@ -255,9 +254,9 @@ class AdaptiveMixerView(ctk.CTkFrame):
             font=ctk.CTkFont(size=10), text_color="gray50",
         ).grid(row=0, column=1, sticky="e")
 
-        self._stem_scroll = ctk.CTkScrollableFrame(outer, fg_color="transparent")
+        self._stem_scroll = ctk.CTkScrollableFrame(outer, fg_color="transparent", height=180)
         self._stem_scroll.grid(row=1, column=0, sticky="nsew", padx=6, pady=(0, 8))
-        self._stem_scroll.grid_columnconfigure(1, weight=1)
+        self._stem_scroll.grid_columnconfigure(0, weight=1)
 
     def _build_controls_bar(self):
         bar = ctk.CTkFrame(self, corner_radius=10)
@@ -268,104 +267,107 @@ class AdaptiveMixerView(ctk.CTkFrame):
         # Intensity
         ctk.CTkLabel(
             bar, text="Intensity:",
-            font=ctk.CTkFont(size=12, weight="bold"), width=68,
-        ).grid(row=0, column=0, padx=(14, 4), pady=12, sticky="w")
+            font=ctk.CTkFont(size=11, weight="bold"), width=62,
+        ).grid(row=0, column=0, padx=(10, 3), pady=8, sticky="w")
 
         self._intensity_var = tk.IntVar(value=0)
         self._intensity_slider = ctk.CTkSlider(
             bar, from_=0, to=3, number_of_steps=3,
             variable=self._intensity_var,
             command=self._on_intensity_slider,
-            width=200,
+            width=170,
         )
-        self._intensity_slider.grid(row=0, column=1, padx=6, pady=12)
+        self._intensity_slider.grid(row=0, column=1, padx=4, pady=8)
 
         self._intensity_label = ctk.CTkLabel(
             bar, text="0 / 3  (base)",
-            font=ctk.CTkFont(size=11), width=90,
+            font=ctk.CTkFont(size=10), width=84,
         )
-        self._intensity_label.grid(row=0, column=2, padx=4)
+        self._intensity_label.grid(row=0, column=2, padx=3)
 
         # Separator
-        ctk.CTkLabel(bar, text="", width=20).grid(row=0, column=3)
+        ctk.CTkLabel(bar, text="", width=10).grid(row=0, column=3)
 
         # Master volume
         ctk.CTkLabel(
             bar, text="Master:",
-            font=ctk.CTkFont(size=12, weight="bold"), width=58,
-        ).grid(row=0, column=4, padx=(8, 4), pady=12, sticky="w")
+            font=ctk.CTkFont(size=11, weight="bold"), width=52,
+        ).grid(row=0, column=4, padx=(6, 3), pady=8, sticky="w")
 
         self._master_slider = ctk.CTkSlider(
             bar, from_=0.0, to=1.0,
             command=self._on_master_slider,
-            width=200,
+            width=170,
         )
         self._master_slider.set(
             self._mixer._master_volume if self._mixer else 0.8
         )
-        self._master_slider.grid(row=0, column=5, padx=6, pady=12)
+        self._master_slider.grid(row=0, column=5, padx=4, pady=8)
 
         self._master_label = ctk.CTkLabel(
             bar, text=f"{int((self._mixer._master_volume if self._mixer else 0.8) * 100)}%",
-            font=ctk.CTkFont(size=11), width=38,
+            font=ctk.CTkFont(size=10), width=34,
         )
-        self._master_label.grid(row=0, column=6, padx=(4, 14))
+        self._master_label.grid(row=0, column=6, padx=(3, 10))
 
-    def _build_motif_stems_bar(self):
+    def _build_motif_and_character_bar(self):
+        """Combined Motifs + Character Stem row."""
         outer = ctk.CTkFrame(self, corner_radius=10)
         outer.grid(row=4, column=0, sticky="ew", padx=8, pady=3)
-        outer.grid_columnconfigure(0, weight=1)
+        outer.grid_columnconfigure(0, weight=3)
+        outer.grid_columnconfigure(1, weight=2)
 
-        hdr = ctk.CTkFrame(outer, fg_color="transparent")
-        hdr.grid(row=0, column=0, sticky="ew", padx=14, pady=(8, 4))
-        hdr.grid_columnconfigure(1, weight=1)
+        # ── Left side: Motif stems ─────────────────────────────
+        motif_side = ctk.CTkFrame(outer, fg_color="transparent")
+        motif_side.grid(row=0, column=0, sticky="nsew", padx=(8, 4), pady=4)
+        motif_side.grid_columnconfigure(1, weight=1)
 
         ctk.CTkLabel(
-            hdr, text="Motif Stems",
-            font=ctk.CTkFont(size=12, weight="bold"),
-        ).grid(row=0, column=0, sticky="w", padx=(0, 10))
+            motif_side, text="Motifs:",
+            font=ctk.CTkFont(size=11, weight="bold"),
+        ).grid(row=0, column=0, sticky="w", padx=(0, 4))
+
+        self._motif_btns_frame = ctk.CTkScrollableFrame(
+            motif_side, fg_color="transparent", height=38,
+            orientation="horizontal",
+        )
+        self._motif_btns_frame.grid(row=0, column=1, sticky="ew", padx=(0, 4))
 
         ctk.CTkButton(
-            hdr, text="+", width=28, height=26,
-            font=ctk.CTkFont(size=14, weight="bold"),
+            motif_side, text="+", width=24, height=24,
+            font=ctk.CTkFont(size=13, weight="bold"),
             fg_color=("#2e7d32", "#1b5e20"),
             hover_color=("#1b5e20", "#0a3a00"),
             command=self._open_motif_picker,
         ).grid(row=0, column=2, sticky="e")
 
-        self._motif_btns_frame = ctk.CTkScrollableFrame(
-            outer, fg_color="transparent", height=48,
-            orientation="horizontal",
+        # ── Right side: Character stem ─────────────────────────
+        char_side = ctk.CTkFrame(outer, fg_color="transparent")
+        char_side.grid(row=0, column=1, sticky="nsew", padx=(4, 8), pady=4)
+        char_side.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(
+            char_side, text="Character:",
+            font=ctk.CTkFont(size=11, weight="bold"),
+        ).grid(row=0, column=0, sticky="w", padx=(0, 4))
+
+        self._char_stem_var = tk.StringVar(value="— none —")
+        self._char_stem_dropdown = ctk.CTkComboBox(
+            char_side,
+            variable=self._char_stem_var,
+            values=["— none —"],
+            state="readonly",
+            width=200,
+            command=self._on_character_stem_selected,
         )
-        self._motif_btns_frame.grid(row=1, column=0, sticky="ew", padx=6, pady=(0, 8))
+        self._char_stem_dropdown.grid(row=0, column=1, sticky="ew")
 
         # Load persisted motif stems config
         self._motif_stems_config: list = self._load_motif_stems_config()
 
-    def _build_character_stem_bar(self):
-        bar = ctk.CTkFrame(self, corner_radius=10)
-        bar.grid(row=5, column=0, sticky="ew", padx=8, pady=3)
-        bar.grid_columnconfigure(2, weight=1)
-
-        ctk.CTkLabel(
-            bar, text="Character Stem:",
-            font=ctk.CTkFont(size=12, weight="bold"),
-        ).grid(row=0, column=0, padx=(14, 8), pady=10, sticky="w")
-
-        self._char_stem_var = tk.StringVar(value="— none —")
-        self._char_stem_dropdown = ctk.CTkComboBox(
-            bar,
-            variable=self._char_stem_var,
-            values=["— none —"],
-            state="readonly",
-            width=280,
-            command=self._on_character_stem_selected,
-        )
-        self._char_stem_dropdown.grid(row=0, column=1, padx=(0, 8), pady=10, sticky="w")
-
     def _build_status_bar(self):
         bar = ctk.CTkFrame(self, corner_radius=10, fg_color=("gray90", "gray17"))
-        bar.grid(row=6, column=0, sticky="ew", padx=8, pady=(3, 8))
+        bar.grid(row=5, column=0, sticky="ew", padx=8, pady=(3, 4))
         bar.grid_columnconfigure(4, weight=1)
 
         self._bpm_var = tk.StringVar(value="BPM: —")
@@ -480,6 +482,9 @@ class AdaptiveMixerView(ctk.CTkFrame):
 
         scene_cfg = self._mixer._scene_config or {}
 
+        # Build Ctrl+hotkey lookup from stem names (1-based index)
+        _stem_hotkeys = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+
         # ── Scene stems ──────────────────────────────────────────
         for idx, stem_id in enumerate(stems):
             stem_cfg = scene_cfg.get("stems", {}).get(stem_id, {})
@@ -488,16 +493,20 @@ class AdaptiveMixerView(ctk.CTkFrame):
             target_vol = stem_obj._target_volume if stem_obj else default_vol
             is_muted = stem_obj._muted if stem_obj else True
 
-            # Row: [name] [slider] [vol%] [M]  (col 4 empty — alignment with extra stems)
+            # Single flat row: [name Ctrl+N  slider  vol%  M  spacer]
             row = ctk.CTkFrame(self._stem_scroll, fg_color="transparent")
-            row.grid(row=idx, column=0, sticky="ew", pady=2)
+            row.grid(row=idx, column=0, sticky="ew", pady=1)
             row.grid_columnconfigure(1, weight=1)
 
+            hotkey_suffix = f"  Ctrl+{_stem_hotkeys[idx]}" if idx < len(_stem_hotkeys) else ""
             ctk.CTkLabel(
-                row, text=stem_id,
-                font=ctk.CTkFont(size=12), width=130, anchor="e",
+                row,
+                text=f"{stem_id}{hotkey_suffix}",
+                font=ctk.CTkFont(size=11),
+                anchor="e",
+                width=140,
                 text_color="gray70",
-            ).grid(row=0, column=0, padx=(6, 8))
+            ).grid(row=0, column=0, padx=(6, 4), sticky="e")
 
             slider = ctk.CTkSlider(
                 row, from_=0.0, to=1.0,
@@ -561,14 +570,14 @@ class AdaptiveMixerView(ctk.CTkFrame):
             is_muted = st.get("muted", False)
 
             row = ctk.CTkFrame(self._stem_scroll, fg_color="transparent")
-            row.grid(row=row_offset + 1 + i, column=0, sticky="ew", pady=2)
+            row.grid(row=row_offset + 1 + i, column=0, sticky="ew", pady=1)
             row.grid_columnconfigure(1, weight=1)
 
             ctk.CTkLabel(
                 row, text=display_name,
-                font=ctk.CTkFont(size=11), width=130, anchor="e",
+                font=ctk.CTkFont(size=11), width=140, anchor="e",
                 text_color=("#3a7ebf", "#5b9bd5"),
-            ).grid(row=0, column=0, padx=(6, 8))
+            ).grid(row=0, column=0, padx=(6, 4))
 
             slider = ctk.CTkSlider(
                 row, from_=0.0, to=1.0,
@@ -1189,18 +1198,18 @@ class AdaptiveMixerView(ctk.CTkFrame):
             return
 
         outer = ctk.CTkFrame(self, corner_radius=10)
-        outer.grid(row=7, column=0, sticky="nsew", padx=8, pady=(3, 8))
+        outer.grid(row=6, column=0, sticky="nsew", padx=8, pady=(3, 8))
         outer.grid_columnconfigure(0, weight=1)
         outer.grid_rowconfigure(3, weight=1)
 
         # Header row: title + folder path + change folder button
         hdr = ctk.CTkFrame(outer, fg_color="transparent")
-        hdr.grid(row=0, column=0, sticky="ew", padx=10, pady=(8, 2))
+        hdr.grid(row=0, column=0, sticky="ew", padx=8, pady=(6, 2))
         hdr.grid_columnconfigure(1, weight=1)
 
         ctk.CTkLabel(
             hdr, text="Background Music",
-            font=ctk.CTkFont(size=13, weight="bold"),
+            font=ctk.CTkFont(size=12, weight="bold"),
         ).grid(row=0, column=0, sticky="w")
 
         self._music_folder_var = tk.StringVar(value="music/")

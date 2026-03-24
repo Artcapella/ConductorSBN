@@ -35,21 +35,24 @@ GESTURE_NAMES = [g.name for g in Gesture if g != Gesture.NONE]
 
 # (icon, finger label, default stem name, finger key for action strings)
 _FINGER_DEFAULTS = [
-    ("☝",  "Index",  "bass",  "index"),
-    ("M",   "Middle", "drums", "middle"),
-    ("R",   "Ring",   "guitar","ring"),
-    ("P",   "Pinky",  "other", "pinky"),
-    ("👍",  "Thumb",  "piano", "thumb"),
+    ("☝",  "Index",  "bass",   "index"),
+    ("M",   "Middle", "drums",  "middle"),
+    ("R",   "Ring",   "guitar", "ring"),
+    ("P",   "Pinky",  "other",  "pinky"),
+    ("👍",  "Thumb",  "piano",  "thumb"),
 ]
+
+# Default Ctrl+hotkeys in slot order
+_DEFAULT_HOTKEYS = ["q", "w", "e", "r", "t"]
 
 
 def _section_header(parent, text: str) -> ctk.CTkFrame:
-    """Creates a labeled section separator and returns it."""
+    """Creates a compact labeled section separator."""
     f = ctk.CTkFrame(parent, fg_color="transparent")
-    f.pack(fill="x", padx=6, pady=(10, 2))
+    f.pack(fill="x", padx=6, pady=(8, 2))
     ctk.CTkLabel(
         f, text=text.upper(),
-        font=ctk.CTkFont(size=10, weight="bold"),
+        font=ctk.CTkFont(size=9, weight="bold"),
         text_color=("gray50", "gray55"),
         anchor="w",
     ).pack(side="left", padx=2)
@@ -131,9 +134,9 @@ class GestureView(ctk.CTkFrame):
         )
         self._preview_label.grid(row=1, column=0, padx=12, pady=(0, 4))
 
-        # ── PTD key status strip ──────────────────────────────────
+        # ── PTD key status strip — compact single row ─────────────
         ptd_bar = ctk.CTkFrame(
-            panel, fg_color=("gray88", "gray17"), corner_radius=6, height=28,
+            panel, fg_color=("gray88", "gray17"), corner_radius=6, height=26,
         )
         ptd_bar.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 4))
         ptd_bar.grid_columnconfigure((0, 1, 2, 3, 4), weight=1)
@@ -141,27 +144,27 @@ class GestureView(ctk.CTkFrame):
 
         ctk.CTkLabel(
             ptd_bar, text="Hold:",
-            font=ctk.CTkFont(size=11), text_color=("gray45", "gray55"),
-        ).grid(row=0, column=0, padx=(8, 4), pady=4, sticky="w")
+            font=ctk.CTkFont(size=10), text_color=("gray45", "gray55"),
+        ).grid(row=0, column=0, padx=(8, 4), pady=3, sticky="w")
 
         self._ptd_gesture_dot = ctk.CTkLabel(
-            ptd_bar, text="●", font=ctk.CTkFont(size=14), text_color="gray50",
+            ptd_bar, text="●", font=ctk.CTkFont(size=13), text_color="gray50",
         )
         self._ptd_gesture_dot.grid(row=0, column=1, padx=(0, 1), sticky="e")
 
         ctk.CTkLabel(
-            ptd_bar, text="L-Ctrl = Gestures",
-            font=ctk.CTkFont(size=11), text_color=("gray45", "gray55"),
-        ).grid(row=0, column=2, padx=(0, 10), sticky="w")
+            ptd_bar, text="L-Ctrl=Gestures",
+            font=ctk.CTkFont(size=10), text_color=("gray45", "gray55"),
+        ).grid(row=0, column=2, padx=(0, 8), sticky="w")
 
         self._ptd_speech_dot = ctk.CTkLabel(
-            ptd_bar, text="●", font=ctk.CTkFont(size=14), text_color="gray50",
+            ptd_bar, text="●", font=ctk.CTkFont(size=13), text_color="gray50",
         )
         self._ptd_speech_dot.grid(row=0, column=3, padx=(0, 1), sticky="e")
 
         ctk.CTkLabel(
-            ptd_bar, text="L-Alt = Speech",
-            font=ctk.CTkFont(size=11), text_color=("gray45", "gray55"),
+            ptd_bar, text="L-Alt=Speech",
+            font=ctk.CTkFont(size=10), text_color=("gray45", "gray55"),
         ).grid(row=0, column=4, padx=(0, 8), sticky="w")
 
         # Detected gesture label
@@ -174,13 +177,13 @@ class GestureView(ctk.CTkFrame):
 
     # ── Controls panel (right) ────────────────────────────────────
     def _build_controls_panel(self):
-        outer = ctk.CTkFrame(self, corner_radius=10, width=264)
+        outer = ctk.CTkFrame(self, corner_radius=10, width=240)
         outer.grid(row=0, column=1, sticky="nsew", padx=(4, 8), pady=8)
         outer.grid_propagate(False)
         outer.grid_rowconfigure(0, weight=1)
         outer.grid_columnconfigure(0, weight=1)
 
-        scroll = ctk.CTkScrollableFrame(outer, width=244, fg_color="transparent")
+        scroll = ctk.CTkScrollableFrame(outer, width=220, fg_color="transparent")
         scroll.grid(row=0, column=0, sticky="nsew", padx=2, pady=4)
 
         self._build_camera_section(scroll)
@@ -188,290 +191,347 @@ class GestureView(ctk.CTkFrame):
         self._build_cooldown_section(scroll)
         self._build_rotation_section(scroll)
         # self._build_bpm_section(scroll)  # BPM flick shelved
-        self._build_stems_section(scroll)
-        self._build_bindings_section(scroll)
-        self._build_hotkeys_section(scroll)
+        self._build_stems_and_hotkeys_section(scroll)
+        self._build_bindings_section_collapsible(scroll)
 
     # ── Section: Camera & detection ───────────────────────────────
     def _build_camera_section(self, parent):
         _section_header(parent, "Camera")
 
-        ctk.CTkLabel(parent, text="Camera:", font=ctk.CTkFont(size=12),
-                     anchor="w").pack(fill="x", padx=12, pady=(0, 2))
+        ctk.CTkLabel(parent, text="Camera:", font=ctk.CTkFont(size=11),
+                     anchor="w").pack(fill="x", padx=10, pady=(0, 2))
 
         self._cam_var = ctk.StringVar(value="Camera 0")
         self._cam_menu = ctk.CTkOptionMenu(
             parent, values=["Camera 0"], variable=self._cam_var,
-            width=220, command=self._on_camera_change,
+            width=214, command=self._on_camera_change,
         )
-        self._cam_menu.pack(padx=12, pady=(0, 6))
+        self._cam_menu.pack(padx=10, pady=(0, 4))
 
         self._toggle_btn = ctk.CTkButton(
-            parent, text="▶  Start Detection", width=220, height=40,
+            parent, text="▶  Start Detection", width=214, height=32,
             command=self._toggle_detection,
         )
-        self._toggle_btn.pack(padx=12, pady=(0, 4))
+        self._toggle_btn.pack(padx=10, pady=(0, 4))
 
     # ── Section: Push-to-detect keys ─────────────────────────────
     def _build_ptd_section(self, parent):
-        _section_header(parent, "Push-to-Detect Keys")
+        _section_header(parent, "Push-to-Detect")
 
         from core.gesture_detector import HAS_PYNPUT
         if not HAS_PYNPUT:
             ctk.CTkLabel(
                 parent,
-                text="pynput not installed — keys disabled.\nGestures are always active.\n\npip install pynput",
-                font=ctk.CTkFont(size=11), text_color="orange",
+                text="pynput not installed — always active.",
+                font=ctk.CTkFont(size=10), text_color="orange",
                 justify="left", anchor="w",
-            ).pack(fill="x", padx=12, pady=(0, 6))
+            ).pack(fill="x", padx=10, pady=(0, 4))
             return
 
-        ctk.CTkLabel(
-            parent,
-            text="Hold a key to enable detection.\nRelease to disable.",
-            font=ctk.CTkFont(size=11), text_color=("gray50", "gray55"),
-            justify="left", anchor="w",
-        ).pack(fill="x", padx=12, pady=(0, 6))
-
-        # Gesture key row
-        row = ctk.CTkFrame(parent, fg_color="transparent")
-        row.pack(fill="x", padx=12, pady=2)
-        ctk.CTkLabel(
-            row, text="⌨", font=ctk.CTkFont(size=16), width=24, anchor="w",
-        ).pack(side="left")
-        ctk.CTkLabel(
-            row, text="Left Ctrl", font=ctk.CTkFont(size=12), anchor="w",
-        ).pack(side="left", padx=(4, 0))
-        ctk.CTkLabel(
-            row,
-            text="→  Gestures",
-            font=ctk.CTkFont(size=11),
-            text_color=("gray50", "gray55"),
-            anchor="w",
-        ).pack(side="left", padx=(4, 0))
-
-        # Speech key row
-        row2 = ctk.CTkFrame(parent, fg_color="transparent")
-        row2.pack(fill="x", padx=12, pady=2)
-        ctk.CTkLabel(
-            row2, text="🎤", font=ctk.CTkFont(size=14), width=24, anchor="w",
-        ).pack(side="left")
-        ctk.CTkLabel(
-            row2, text="Left Alt", font=ctk.CTkFont(size=12), anchor="w",
-        ).pack(side="left", padx=(4, 0))
-        ctk.CTkLabel(
-            row2,
-            text="→  Speech",
-            font=ctk.CTkFont(size=11),
-            text_color=("gray50", "gray55"),
-            anchor="w",
-        ).pack(side="left", padx=(4, 0))
+        info_row = ctk.CTkFrame(parent, fg_color=("gray88", "gray17"), corner_radius=5)
+        info_row.pack(fill="x", padx=10, pady=(0, 4))
+        info_row.grid_columnconfigure((0, 1, 2, 3), weight=1)
 
         ctk.CTkLabel(
-            parent,
-            text="(Live status shown below preview)",
-            font=ctk.CTkFont(size=10), text_color=("gray55", "gray50"),
-            anchor="w",
-        ).pack(fill="x", padx=12, pady=(4, 0))
+            info_row, text="Hold:",
+            font=ctk.CTkFont(size=10), text_color=("gray45", "gray55"),
+        ).grid(row=0, column=0, padx=(6, 2), pady=3, sticky="w")
+        ctk.CTkLabel(
+            info_row, text="L-Ctrl=Gestures",
+            font=ctk.CTkFont(size=10), text_color=("gray45", "gray55"),
+        ).grid(row=0, column=1, padx=(0, 6), pady=3, sticky="w")
+        ctk.CTkLabel(
+            info_row, text="L-Alt=Speech",
+            font=ctk.CTkFont(size=10), text_color=("gray45", "gray55"),
+        ).grid(row=0, column=2, columnspan=2, padx=(0, 6), pady=3, sticky="w")
 
     # ── Section: Cooldown ─────────────────────────────────────────
     def _build_cooldown_section(self, parent):
-        _section_header(parent, "Discrete Gesture Cooldown")
+        _section_header(parent, "Gesture Cooldown")
 
+        # Inline label + slider + value in one row
         row = ctk.CTkFrame(parent, fg_color="transparent")
-        row.pack(fill="x", padx=12, pady=(2, 0))
-        ctk.CTkLabel(row, text="Cooldown:", font=ctk.CTkFont(size=12),
-                     anchor="w").pack(side="left")
-        self._cooldown_label = ctk.CTkLabel(
-            row, text="1.0s", font=ctk.CTkFont(size=11),
-            text_color=("#3a7ebf", "#5ba3e0"),
-        )
-        self._cooldown_label.pack(side="right")
+        row.pack(fill="x", padx=10, pady=(2, 0))
+        row.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(row, text="Cooldown", font=ctk.CTkFont(size=11),
+                     anchor="w", width=68).grid(row=0, column=0, sticky="w")
 
         self._cooldown_var = tk.DoubleVar(value=1.0)
         ctk.CTkSlider(
-            parent, from_=0.5, to=3.0, width=220,
+            row, from_=0.5, to=3.0,
             variable=self._cooldown_var,
             command=self._on_cooldown_change,
-        ).pack(padx=12, pady=(2, 0))
+        ).grid(row=0, column=1, sticky="ew", padx=4)
 
-        ctk.CTkLabel(
-            parent,
-            text="Min time between the same discrete gesture firing.",
-            font=ctk.CTkFont(size=10), text_color=("gray55", "gray50"),
-            wraplength=220, justify="left", anchor="w",
-        ).pack(fill="x", padx=12, pady=(2, 4))
+        self._cooldown_label = ctk.CTkLabel(
+            row, text="1.0s", font=ctk.CTkFont(size=10),
+            text_color=("#3a7ebf", "#5ba3e0"), width=36, anchor="e",
+        )
+        self._cooldown_label.grid(row=0, column=2)
 
     # ── Section: Rotation volume ──────────────────────────────────
     def _build_rotation_section(self, parent):
-        _section_header(parent, "Rotation Volume  🔄")
+        _section_header(parent, "Rotation Volume")
 
-        ctk.CTkLabel(
-            parent,
-            text="Rotate palm (wrist pivot) while holding\nLeft Ctrl to adjust master volume.",
-            font=ctk.CTkFont(size=11), text_color=("gray50", "gray55"),
-            justify="left", anchor="w",
-        ).pack(fill="x", padx=12, pady=(0, 6))
-
-        # Sensitivity
+        # Sensitivity inline row
         row = ctk.CTkFrame(parent, fg_color="transparent")
-        row.pack(fill="x", padx=12, pady=(2, 0))
-        ctk.CTkLabel(row, text="Sensitivity:", font=ctk.CTkFont(size=12),
-                     anchor="w").pack(side="left")
-        self._rot_sens_label = ctk.CTkLabel(
-            row, text="0.50", font=ctk.CTkFont(size=11),
-            text_color=("#3a7ebf", "#5ba3e0"),
-        )
-        self._rot_sens_label.pack(side="right")
+        row.pack(fill="x", padx=10, pady=(2, 0))
+        row.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(row, text="Sensitivity", font=ctk.CTkFont(size=11),
+                     anchor="w", width=68).grid(row=0, column=0, sticky="w")
 
         self._rot_sens_var = tk.DoubleVar(value=0.5)
         ctk.CTkSlider(
-            parent, from_=0.1, to=2.0, width=220,
+            row, from_=0.1, to=2.0,
             variable=self._rot_sens_var,
             command=self._on_rot_sens_change,
-        ).pack(padx=12, pady=(2, 6))
+        ).grid(row=0, column=1, sticky="ew", padx=4)
 
-        # Deadzone
-        row2 = ctk.CTkFrame(parent, fg_color="transparent")
-        row2.pack(fill="x", padx=12, pady=(2, 0))
-        ctk.CTkLabel(row2, text="Noise filter:", font=ctk.CTkFont(size=12),
-                     anchor="w").pack(side="left")
-        self._rot_dz_label = ctk.CTkLabel(
-            row2, text="3.0°", font=ctk.CTkFont(size=11),
-            text_color=("#3a7ebf", "#5ba3e0"),
+        self._rot_sens_label = ctk.CTkLabel(
+            row, text="0.50", font=ctk.CTkFont(size=10),
+            text_color=("#3a7ebf", "#5ba3e0"), width=36, anchor="e",
         )
-        self._rot_dz_label.pack(side="right")
+        self._rot_sens_label.grid(row=0, column=2)
+
+        # Deadzone inline row
+        row2 = ctk.CTkFrame(parent, fg_color="transparent")
+        row2.pack(fill="x", padx=10, pady=(2, 4))
+        row2.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(row2, text="Deadzone", font=ctk.CTkFont(size=11),
+                     anchor="w", width=68).grid(row=0, column=0, sticky="w")
 
         self._rot_dz_var = tk.DoubleVar(value=3.0)
         ctk.CTkSlider(
-            parent, from_=1.0, to=10.0, width=220,
+            row2, from_=1.0, to=10.0,
             variable=self._rot_dz_var,
             command=self._on_rot_dz_change,
-        ).pack(padx=12, pady=(2, 2))
+        ).grid(row=0, column=1, sticky="ew", padx=4)
 
-        ctk.CTkLabel(
-            parent,
-            text="Noise filter: min rotation (°) before volume changes.",
-            font=ctk.CTkFont(size=10), text_color=("gray55", "gray50"),
-            wraplength=220, justify="left", anchor="w",
-        ).pack(fill="x", padx=12, pady=(0, 4))
+        self._rot_dz_label = ctk.CTkLabel(
+            row2, text="3.0°", font=ctk.CTkFont(size=10),
+            text_color=("#3a7ebf", "#5ba3e0"), width=36, anchor="e",
+        )
+        self._rot_dz_label.grid(row=0, column=2)
 
-    # ── Section: BPM flick ────────────────────────────────────────
+    # ── Section: BPM flick (shelved but kept) ─────────────────────
     def _build_bpm_section(self, parent):
-        _section_header(parent, "BPM Flick  ↑")
-
-        ctk.CTkLabel(
-            parent,
-            text="Flick wrist upward sharply while holding\nLeft Ctrl to raise the BPM.",
-            font=ctk.CTkFont(size=11), text_color=("gray50", "gray55"),
-            justify="left", anchor="w",
-        ).pack(fill="x", padx=12, pady=(0, 6))
+        _section_header(parent, "BPM Flick")
 
         row = ctk.CTkFrame(parent, fg_color="transparent")
-        row.pack(fill="x", padx=12, pady=(2, 0))
-        ctk.CTkLabel(row, text="BPM per flick:", font=ctk.CTkFont(size=12),
-                     anchor="w").pack(side="left")
-        self._bpm_inc_label = ctk.CTkLabel(
-            row, text="+5", font=ctk.CTkFont(size=11),
-            text_color=("#3a7ebf", "#5ba3e0"),
-        )
-        self._bpm_inc_label.pack(side="right")
+        row.pack(fill="x", padx=10, pady=(2, 0))
+        row.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(row, text="BPM/flick", font=ctk.CTkFont(size=11),
+                     anchor="w", width=68).grid(row=0, column=0, sticky="w")
 
         self._bpm_inc_var = tk.IntVar(value=5)
         ctk.CTkSlider(
-            parent, from_=1, to=20, width=220,
+            row, from_=1, to=20,
             variable=self._bpm_inc_var,
             command=self._on_bpm_inc_change,
-        ).pack(padx=12, pady=(2, 2))
+        ).grid(row=0, column=1, sticky="ew", padx=4)
 
-        # Velocity threshold
-        row2 = ctk.CTkFrame(parent, fg_color="transparent")
-        row2.pack(fill="x", padx=12, pady=(6, 0))
-        ctk.CTkLabel(row2, text="Flick speed:", font=ctk.CTkFont(size=12),
-                     anchor="w").pack(side="left")
-        self._bpm_vel_label = ctk.CTkLabel(
-            row2, text="0.08", font=ctk.CTkFont(size=11),
-            text_color=("#3a7ebf", "#5ba3e0"),
+        self._bpm_inc_label = ctk.CTkLabel(
+            row, text="+5", font=ctk.CTkFont(size=10),
+            text_color=("#3a7ebf", "#5ba3e0"), width=36, anchor="e",
         )
-        self._bpm_vel_label.pack(side="right")
+        self._bpm_inc_label.grid(row=0, column=2)
+
+        row2 = ctk.CTkFrame(parent, fg_color="transparent")
+        row2.pack(fill="x", padx=10, pady=(2, 4))
+        row2.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(row2, text="Flick spd", font=ctk.CTkFont(size=11),
+                     anchor="w", width=68).grid(row=0, column=0, sticky="w")
 
         self._bpm_vel_var = tk.DoubleVar(value=0.08)
         ctk.CTkSlider(
-            parent, from_=0.03, to=0.20, width=220,
+            row2, from_=0.03, to=0.20,
             variable=self._bpm_vel_var,
             command=self._on_bpm_vel_change,
-        ).pack(padx=12, pady=(2, 2))
+        ).grid(row=0, column=1, sticky="ew", padx=4)
 
-        ctk.CTkLabel(
-            parent,
-            text="How fast the wrist must move to count as a flick.",
-            font=ctk.CTkFont(size=10), text_color=("gray55", "gray50"),
-            wraplength=220, justify="left", anchor="w",
-        ).pack(fill="x", padx=12, pady=(0, 4))
+        self._bpm_vel_label = ctk.CTkLabel(
+            row2, text="0.08", font=ctk.CTkFont(size=10),
+            text_color=("#3a7ebf", "#5ba3e0"), width=36, anchor="e",
+        )
+        self._bpm_vel_label.grid(row=0, column=2)
 
-    # ── Section: Finger → stem assignment ────────────────────────
-    def _build_stems_section(self, parent):
-        _section_header(parent, "Finger → Stem Assignment")
-
-        ctk.CTkLabel(
-            parent,
-            text="Point one finger ↑ to fade that stem in,\n↓ (hand tilted down) to fade it out.",
-            font=ctk.CTkFont(size=11), text_color=("gray50", "gray55"),
-            justify="left", anchor="w",
-        ).pack(fill="x", padx=12, pady=(0, 4))
-
-        self._stem_vars: list[ctk.StringVar] = []
-        for icon, finger_label, default_stem, _ in _FINGER_DEFAULTS:
-            row = ctk.CTkFrame(parent, fg_color="transparent")
-            row.pack(fill="x", padx=12, pady=2)
-
-            ctk.CTkLabel(
-                row, text=icon, font=ctk.CTkFont(size=15), width=20, anchor="w",
-            ).pack(side="left")
-            ctk.CTkLabel(
-                row, text=finger_label,
-                font=ctk.CTkFont(size=11), width=50, anchor="w",
-            ).pack(side="left", padx=(2, 4))
-            ctk.CTkLabel(
-                row, text="→",
-                font=ctk.CTkFont(size=11), text_color=("gray50", "gray55"),
-            ).pack(side="left", padx=(0, 4))
-
-            var = ctk.StringVar(value=default_stem)
-            entry = ctk.CTkEntry(
-                row, textvariable=var, placeholder_text="stem id",
-                width=88, height=26, font=ctk.CTkFont(size=11),
-            )
-            entry.pack(side="left")
-            var.trace_add("write", lambda *_: self._on_stem_edited())
-            self._stem_vars.append(var)
+    # ── Section: Stems & Hotkeys (merged) ────────────────────────
+    def _build_stems_and_hotkeys_section(self, parent):
+        """
+        Merged Finger→Stem Assignment + Ctrl+Hotkey Bindings.
+        Each row: [icon] [finger] → [stem entry] Ctrl+[key]
+        """
+        _section_header(parent, "Stems & Hotkeys")
 
         ctk.CTkButton(
-            parent, text="⚡  Auto-assign from scene",
-            width=220, height=30, font=ctk.CTkFont(size=11),
+            parent, text="⚡ Auto-assign from scene",
+            width=214, height=28, font=ctk.CTkFont(size=10),
             command=self._auto_assign_stems,
-        ).pack(padx=12, pady=(6, 2))
+        ).pack(padx=10, pady=(2, 4))
+
+        self._stem_vars: list[ctk.StringVar] = []
+        self._hotkey_stem_vars: list[ctk.StringVar] = []
+
+        # Get current hotkeys from manager
+        if self._stem_hotkey_mgr:
+            stem_keys = self._stem_hotkey_mgr.get_stem_keys()
+        else:
+            stem_keys = _DEFAULT_HOTKEYS[:]
+
+        for slot, (icon, finger_label, default_stem, _) in enumerate(_FINGER_DEFAULTS):
+            row = ctk.CTkFrame(parent, fg_color="transparent")
+            row.pack(fill="x", padx=10, pady=1)
+
+            # Icon
+            ctk.CTkLabel(
+                row, text=icon, font=ctk.CTkFont(size=13), width=18, anchor="w",
+            ).pack(side="left")
+
+            # Finger name
+            ctk.CTkLabel(
+                row, text=finger_label,
+                font=ctk.CTkFont(size=10), width=44, anchor="w",
+            ).pack(side="left", padx=(2, 2))
+
+            # Arrow
+            ctk.CTkLabel(
+                row, text="→",
+                font=ctk.CTkFont(size=10), text_color=("gray50", "gray55"),
+            ).pack(side="left", padx=(0, 2))
+
+            # Stem entry
+            stem_var = ctk.StringVar(value=default_stem)
+            stem_entry = ctk.CTkEntry(
+                row, textvariable=stem_var, placeholder_text="stem id",
+                width=72, height=24, font=ctk.CTkFont(size=10),
+            )
+            stem_entry.pack(side="left", padx=(0, 3))
+            stem_var.trace_add("write", lambda *_: self._on_stem_edited())
+            self._stem_vars.append(stem_var)
+
+            # Ctrl+ label
+            ctk.CTkLabel(
+                row, text="Ctrl+",
+                font=ctk.CTkFont(size=10), text_color=("gray50", "gray55"),
+            ).pack(side="left")
+
+            # Key entry
+            current_key = stem_keys[slot] if slot < len(stem_keys) else "?"
+            hk_var = ctk.StringVar(value=current_key.upper())
+            self._hotkey_stem_vars.append(hk_var)
+
+            key_entry = ctk.CTkEntry(
+                row, textvariable=hk_var, width=38, height=24,
+                font=ctk.CTkFont(size=10, weight="bold"),
+                justify="center",
+            )
+            key_entry.pack(side="left", padx=(0, 2))
+
+            # Wire key capture
+            self._wire_key_capture(key_entry, hk_var, slot)
+
+        # Pause hotkey row
+        pause_row = ctk.CTkFrame(parent, fg_color="transparent")
+        pause_row.pack(fill="x", padx=10, pady=(2, 4))
 
         ctk.CTkLabel(
-            parent,
-            text="Auto-assign matches stems by name\n(bass, drums, guitar, other, piano).",
-            font=ctk.CTkFont(size=10), text_color=("gray55", "gray50"),
-            wraplength=220, justify="left", anchor="w",
-        ).pack(fill="x", padx=12, pady=(2, 4))
-
-    # ── Section: Classic gesture bindings ────────────────────────
-    def _build_bindings_section(self, parent):
-        _section_header(parent, "Discrete Gesture Bindings")
+            pause_row, text="Pause/Resume",
+            font=ctk.CTkFont(size=10), anchor="w",
+        ).pack(side="left", expand=True, fill="x")
 
         ctk.CTkLabel(
-            parent,
-            text="Map each recognized pose to an action.\nThese fire once per cooldown period.",
-            font=ctk.CTkFont(size=11), text_color=("gray50", "gray55"),
-            justify="left", anchor="w",
-        ).pack(fill="x", padx=12, pady=(0, 4))
+            pause_row, text="Ctrl+",
+            font=ctk.CTkFont(size=10), text_color=("gray50", "gray55"),
+        ).pack(side="left")
 
-        inner = ctk.CTkScrollableFrame(parent, height=180, fg_color="transparent")
-        inner.pack(fill="x", padx=8, pady=(0, 8))
+        pause_key = self._stem_hotkey_mgr.get_pause_key() if self._stem_hotkey_mgr else "p"
+        self._hotkey_pause_var = ctk.StringVar(value=pause_key.upper())
+        pause_entry = ctk.CTkEntry(
+            pause_row, textvariable=self._hotkey_pause_var,
+            width=38, height=24,
+            font=ctk.CTkFont(size=10, weight="bold"),
+            justify="center",
+        )
+        pause_entry.pack(side="left", padx=(0, 2))
+        self._wire_pause_key_capture(pause_entry, self._hotkey_pause_var)
+
+    def _wire_key_capture(self, entry: ctk.CTkEntry, var: ctk.StringVar, slot: int):
+        """Attach focus/key handlers for capturing a new hotkey."""
+        original = var.get()
+        row = entry.master
+
+        def on_focus_in(e):
+            entry._orig_before_capture = var.get()
+            var.set("…")
+
+        def on_key(e):
+            ignore = {"control_l", "control_r", "alt_l", "alt_r",
+                      "shift_l", "shift_r", "caps_lock", "tab"}
+            sym = e.keysym.lower()
+            if sym == "escape":
+                var.set(getattr(entry, "_orig_before_capture", original))
+            elif sym not in ignore:
+                var.set(sym.upper())
+                self._on_stem_hotkey_change(slot, sym.lower())
+            row.after(0, row.focus_set)
+            return "break"
+
+        entry.bind("<FocusIn>", on_focus_in)
+        entry.bind("<Key>", on_key)
+
+    def _wire_pause_key_capture(self, entry: ctk.CTkEntry, var: ctk.StringVar):
+        """Attach focus/key handlers for the pause key capture entry."""
+        original = var.get()
+        row = entry.master
+
+        def on_focus_in(e):
+            entry._orig_before_capture = var.get()
+            var.set("…")
+
+        def on_key(e):
+            ignore = {"control_l", "control_r", "alt_l", "alt_r",
+                      "shift_l", "shift_r", "caps_lock", "tab"}
+            sym = e.keysym.lower()
+            if sym == "escape":
+                var.set(getattr(entry, "_orig_before_capture", original))
+            elif sym not in ignore:
+                var.set(sym.upper())
+                self._on_pause_hotkey_change(sym.lower())
+            row.after(0, row.focus_set)
+            return "break"
+
+        entry.bind("<FocusIn>", on_focus_in)
+        entry.bind("<Key>", on_key)
+
+    # ── Section: Discrete Gesture Bindings (collapsible) ─────────
+    def _build_bindings_section_collapsible(self, parent):
+        _section_header(parent, "Gesture Bindings")
+
+        # Toggle button to show/hide
+        self._bindings_visible = tk.BooleanVar(value=False)
+        self._bindings_toggle_btn = ctk.CTkButton(
+            parent, text="▶ Show Gesture Bindings",
+            width=214, height=28, font=ctk.CTkFont(size=10),
+            fg_color=("gray70", "gray30"),
+            hover_color=("gray60", "gray25"),
+            command=self._toggle_bindings_panel,
+        )
+        self._bindings_toggle_btn.pack(padx=10, pady=(2, 4))
+
+        # Inner collapsible frame
+        self._bindings_panel = ctk.CTkFrame(parent, fg_color="transparent")
+        self._bindings_panel.pack(fill="x", padx=8, pady=(0, 4))
+        self._bindings_panel.pack_forget()  # Hidden by default
+
+        inner = ctk.CTkScrollableFrame(
+            self._bindings_panel, height=160, fg_color="transparent",
+        )
+        inner.pack(fill="x")
         inner.grid_columnconfigure(1, weight=1)
 
         self._action_vars: dict[str, ctk.StringVar] = {}
@@ -479,17 +539,27 @@ class GestureView(ctk.CTkFrame):
             ctk.CTkLabel(
                 inner,
                 text=gname.replace("_", " ").title(),
-                font=ctk.CTkFont(size=11), anchor="w",
-            ).grid(row=i, column=0, padx=4, pady=2, sticky="w")
+                font=ctk.CTkFont(size=10), anchor="w",
+            ).grid(row=i, column=0, padx=4, pady=1, sticky="w")
 
             default_action = self._gesture_action_map.get(gname, "none")
             var = ctk.StringVar(value=default_action)
             self._action_vars[gname] = var
             ctk.CTkOptionMenu(
                 inner, values=AVAILABLE_ACTIONS, variable=var,
-                width=120, font=ctk.CTkFont(size=10),
+                width=110, font=ctk.CTkFont(size=9),
                 command=lambda a, g=gname: self._on_action_change(g, a),
-            ).grid(row=i, column=1, padx=4, pady=2)
+            ).grid(row=i, column=1, padx=4, pady=1)
+
+    def _toggle_bindings_panel(self):
+        if self._bindings_visible.get():
+            self._bindings_panel.pack_forget()
+            self._bindings_visible.set(False)
+            self._bindings_toggle_btn.configure(text="▶ Show Gesture Bindings")
+        else:
+            self._bindings_panel.pack(fill="x", padx=8, pady=(0, 4))
+            self._bindings_visible.set(True)
+            self._bindings_toggle_btn.configure(text="▼ Hide Gesture Bindings")
 
     # ── PTD live status poller ────────────────────────────────────
     def _start_ptd_poller(self):
@@ -674,102 +744,6 @@ class GestureView(ctk.CTkFrame):
         for i, var in enumerate(self._stem_vars):
             val = self._mixer_ctrl._stem_combo_targets[i] if i < 5 else ""
             var.set(val)
-
-    # ── Section: Ctrl+Hotkey bindings ─────────────────────────────
-    def _build_hotkeys_section(self, parent):
-        _section_header(parent, "Ctrl + Hotkey Bindings  ⌨")
-
-        if not self._stem_hotkey_mgr:
-            ctk.CTkLabel(
-                parent,
-                text="Stem hotkeys unavailable\n(pynput not installed).",
-                font=ctk.CTkFont(size=11), text_color="orange",
-                justify="left", anchor="w",
-            ).pack(fill="x", padx=12, pady=(0, 6))
-            return
-
-        ctk.CTkLabel(
-            parent,
-            text="Hold Ctrl and press the bound key to toggle that stem.\n"
-                 "Click a key box, then press any key to rebind.",
-            font=ctk.CTkFont(size=11), text_color=("gray50", "gray55"),
-            justify="left", anchor="w",
-        ).pack(fill="x", padx=12, pady=(0, 6))
-
-        stem_keys = self._stem_hotkey_mgr.get_stem_keys()
-        self._hotkey_stem_vars: list[ctk.StringVar] = []
-
-        # Show stem names (from _stem_vars) directly — no finger indirection
-        for slot in range(5):
-            current_key = stem_keys[slot] if slot < len(stem_keys) else "?"
-            var = ctk.StringVar(value=current_key.upper())
-            self._hotkey_stem_vars.append(var)
-            self._make_hotkey_row(
-                parent,
-                label=self._stem_vars[slot],  # StringVar — updates when stem name changes
-                var=var,
-                on_save=lambda k, s=slot: self._on_stem_hotkey_change(s, k),
-            )
-
-        pause_key = self._stem_hotkey_mgr.get_pause_key()
-        self._hotkey_pause_var = ctk.StringVar(value=pause_key.upper())
-        self._make_hotkey_row(
-            parent,
-            label=ctk.StringVar(value="Pause / Resume"),
-            var=self._hotkey_pause_var,
-            on_save=self._on_pause_hotkey_change,
-        )
-
-    def _make_hotkey_row(self, parent, label, var: ctk.StringVar,
-                         on_save: "Callable"):
-        """One hotkey row: label on left, key-capture entry on right.
-        label may be a plain str or a StringVar (for live-updating stem names)."""
-        row = ctk.CTkFrame(parent, fg_color="transparent")
-        row.pack(fill="x", padx=12, pady=2)
-
-        if isinstance(label, ctk.StringVar):
-            ctk.CTkLabel(
-                row, textvariable=label, font=ctk.CTkFont(size=11), anchor="w",
-            ).pack(side="left", expand=True, fill="x")
-        else:
-            ctk.CTkLabel(
-                row, text=label, font=ctk.CTkFont(size=11), anchor="w",
-            ).pack(side="left", expand=True, fill="x")
-
-        ctk.CTkLabel(
-            row, text="Ctrl+", font=ctk.CTkFont(size=11),
-            text_color=("gray50", "gray55"),
-        ).pack(side="left")
-
-        entry = ctk.CTkEntry(
-            row, textvariable=var, width=48, height=26,
-            font=ctk.CTkFont(size=11, weight="bold"),
-            justify="center",
-        )
-        entry.pack(side="left", padx=(0, 4))
-
-        original = var.get()
-
-        def on_focus_in(e, v=var):
-            original_val = v.get()
-            v.set("…")
-            entry._orig_before_capture = original_val
-
-        def on_key(e, v=var):
-            ignore = {"control_l", "control_r", "alt_l", "alt_r",
-                      "shift_l", "shift_r", "caps_lock", "tab"}
-            sym = e.keysym.lower()
-            if sym == "escape":
-                v.set(getattr(entry, "_orig_before_capture", original))
-            elif sym not in ignore:
-                v.set(sym.upper())
-                on_save(sym.lower())
-            # Move focus away from the entry so it stops capturing
-            row.after(0, row.focus_set)
-            return "break"  # prevent key from doing anything else in the app
-
-        entry.bind("<FocusIn>", on_focus_in)
-        entry.bind("<Key>", on_key)
 
     def _on_stem_hotkey_change(self, slot: int, key: str):
         if self._stem_hotkey_mgr:
