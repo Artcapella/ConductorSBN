@@ -11,18 +11,10 @@ bindings:
     name: block
     file: block.wav
     volume: 0.9
-  p:
-    name: portal
-    file: portal.mp3
-    volume: 0.3
   e:
-    name: energy
-    file: energyOminous.mp3
-    volume: 0.6
-  t:
-    name: teleport
-    file: teleport.wav
-    volume: 0.3
+    name: Explode
+    file: explode.wav
+    volume: 1.0
   q:
     name: obliterate
     file: obliterate.wav
@@ -35,7 +27,7 @@ bindings:
     name: powerful spell
     file: powerful-spell.mp3
     volume: 0.9
-  o:
-    name: tsumani
-    file: tsunami.mp3
-    volume: 0.9
+  d:
+    name: divination
+    file: light.mp3
+    volume: 0.5

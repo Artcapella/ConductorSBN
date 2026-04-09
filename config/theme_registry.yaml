@@ -1,0 +1,211 @@
+# ConductorSBN – Narrative Theme Registry
+# Each theme defines colors, corner_radius, border_width, fonts, and textures.
+# User custom themes (accent-based) are stored separately in config/themes/user_themes.yaml.
+
+fonts_base: "assets/textures/fonts"
+icons_base: "assets/textures/icons/kenney_game-icons/PNG/White/1x"
+
+themes:
+  imperial:
+    display_name: "Imperial"
+    description: "Gold and charcoal — regal authority"
+    colors:
+      bg_primary: "#1A1A1A"
+      bg_secondary: "#2A2318"
+      bg_tertiary: "#3D3424"
+      fg_primary: "#E8D5A3"
+      fg_secondary: "#B8965A"
+      accent: "#D4AF37"
+      accent_hover: "#FFD700"
+      accent_muted: "#8B7332"
+      success: "#C5A000"
+      danger: "#B8392E"
+      border: "#5C4A2A"
+      slider_track: "#3D3424"
+      slider_fill: "#D4AF37"
+      button_fg: "#1A1A1A"
+    corner_radius: 4
+    border_width: 2
+    fonts:
+      display: "Cinzel Decorative"
+      display_file: "Cinzel_Decorative/CinzelDecorative-Bold.ttf"
+      body: "Cinzel Decorative"
+      body_file: "Cinzel_Decorative/CinzelDecorative-Regular.ttf"
+      body_bold_file: "Cinzel_Decorative/CinzelDecorative-Bold.ttf"
+      display_size: 16
+      body_size: 12
+      small_size: 10
+    textures:
+      sidebar: "assets/textures/gold_filigree.jpg"
+      panel: "assets/textures/herringbone.png"
+      header_accent: "assets/textures/gold_metal_background.jpg"
+
+  blood_ritual:
+    display_name: "Blood Ritual"
+    description: "Crimson and shadow — dark ceremony"
+    colors:
+      bg_primary: "#0D0A0A"
+      bg_secondary: "#1A0F0F"
+      bg_tertiary: "#2D1515"
+      fg_primary: "#E0C8C8"
+      fg_secondary: "#8B5A5A"
+      accent: "#DC143C"
+      accent_hover: "#FF2D55"
+      accent_muted: "#8B0000"
+      success: "#B22222"
+      danger: "#FF0000"
+      border: "#4A1A1A"
+      slider_track: "#2D1515"
+      slider_fill: "#DC143C"
+      button_fg: "#0D0A0A"
+    corner_radius: 0
+    border_width: 1
+    fonts:
+      display: "Pirata One"
+      display_file: "Pirata_One/PirataOne-Regular.ttf"
+      body: "Cinzel Decorative"
+      body_file: "Cinzel_Decorative/CinzelDecorative-Regular.ttf"
+      body_bold_file: "Cinzel_Decorative/CinzelDecorative-Bold.ttf"
+      display_size: 17
+      body_size: 12
+      small_size: 10
+    textures:
+      sidebar: "assets/textures/Onyx001.png"
+      panel: "assets/textures/obsidian_smooth.jpg"
+      header_accent: "assets/textures/obsidian.jpg"
+
+  feywild:
+    display_name: "Feywild"
+    description: "Emerald and twilight — enchanted forest"
+    colors:
+      bg_primary: "#0A1A0F"
+      bg_secondary: "#122318"
+      bg_tertiary: "#1A3324"
+      fg_primary: "#C8E8D0"
+      fg_secondary: "#6B9E78"
+      accent: "#2ECC71"
+      accent_hover: "#58D68D"
+      accent_muted: "#1E8449"
+      success: "#27AE60"
+      danger: "#E67E22"
+      border: "#2D5A3D"
+      slider_track: "#1A3324"
+      slider_fill: "#2ECC71"
+      button_fg: "#0A1A0F"
+    corner_radius: 16
+    border_width: 1
+    fonts:
+      display: "Uncial Antiqua"
+      display_file: "Uncial_Antiqua/UncialAntiqua-Regular.ttf"
+      body: "Cormorant"
+      body_file: "Cormorant/static/Cormorant-Regular.ttf"
+      body_bold_file: "Cormorant/static/Cormorant-Bold.ttf"
+      display_size: 17
+      body_size: 14
+      small_size: 12
+    textures:
+      sidebar: "assets/textures/Bark006.png"
+      panel: "assets/textures/dark-paths.png"
+      header_accent: null
+
+  arcane:
+    display_name: "Arcane"
+    description: "Violet and starlight — mystic scholarship"
+    colors:
+      bg_primary: "#0D0B1A"
+      bg_secondary: "#161233"
+      bg_tertiary: "#201A4D"
+      fg_primary: "#D0C8F0"
+      fg_secondary: "#8878B8"
+      accent: "#9B59B6"
+      accent_hover: "#C39BD3"
+      accent_muted: "#6C3483"
+      success: "#5DADE2"
+      danger: "#E74C3C"
+      border: "#3D2A6B"
+      slider_track: "#201A4D"
+      slider_fill: "#9B59B6"
+      button_fg: "#0D0B1A"
+    corner_radius: 8
+    border_width: 2
+    fonts:
+      display: "Cinzel Decorative"
+      display_file: "Cinzel_Decorative/CinzelDecorative-Bold.ttf"
+      body: "Cormorant"
+      body_file: "Cormorant/static/Cormorant-Regular.ttf"
+      body_bold_file: "Cormorant/static/Cormorant-Bold.ttf"
+      display_size: 16
+      body_size: 14
+      small_size: 12
+    textures:
+      sidebar: "assets/textures/oriental-tiles.png"
+      panel: "assets/textures/prism.png"
+      header_accent: null
+
+  tavern:
+    display_name: "Tavern"
+    description: "Amber and hearthlight — warm and rustic"
+    colors:
+      bg_primary: "#1A1410"
+      bg_secondary: "#2D2318"
+      bg_tertiary: "#3D3020"
+      fg_primary: "#F0DEB8"
+      fg_secondary: "#B89E6A"
+      accent: "#D2691E"
+      accent_hover: "#E8842A"
+      accent_muted: "#8B4513"
+      success: "#D4A037"
+      danger: "#C0392B"
+      border: "#5C4830"
+      slider_track: "#3D3020"
+      slider_fill: "#D2691E"
+      button_fg: "#1A1410"
+    corner_radius: 12
+    border_width: 1
+    fonts:
+      display: "Pirata One"
+      display_file: "Pirata_One/PirataOne-Regular.ttf"
+      body: "Cormorant"
+      body_file: "Cormorant/static/Cormorant-Regular.ttf"
+      body_bold_file: "Cormorant/static/Cormorant-Bold.ttf"
+      display_size: 17
+      body_size: 14
+      small_size: 12
+    textures:
+      sidebar: "assets/textures/dark_leather.jpg"
+      panel: "assets/textures/Planks023B.png"
+      header_accent: null
+
+  space:
+    display_name: "Space"
+    description: "Void and signal — cold precision"
+    colors:
+      bg_primary: "#000000"
+      bg_secondary: "#0A0A0A"
+      bg_tertiary: "#1A1A1A"
+      fg_primary: "#E0E0E0"
+      fg_secondary: "#808080"
+      accent: "#00FFFF"
+      accent_hover: "#40FFFF"
+      accent_muted: "#008B8B"
+      success: "#00FF88"
+      danger: "#FF3333"
+      border: "#333333"
+      slider_track: "#1A1A1A"
+      slider_fill: "#00FFFF"
+      button_fg: "#000000"
+    corner_radius: 2
+    border_width: 1
+    fonts:
+      display: "Orbitron"
+      display_file: "Orbitron/static/Orbitron-Bold.ttf"
+      body: "Share Tech Mono"
+      body_file: "Share_Tech_Mono/ShareTechMono-Regular.ttf"
+      body_bold_file: "Share_Tech_Mono/ShareTechMono-Regular.ttf"
+      display_size: 14
+      body_size: 12
+      small_size: 10
+    textures:
+      sidebar: "assets/textures/MetalWalkway010.png"
+      panel: "assets/textures/dark-grey-terrazzo.png"
+      header_accent: null

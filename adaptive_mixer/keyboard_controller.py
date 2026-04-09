@@ -19,13 +19,33 @@ Function keys (no modifier needed — not used by existing system):
 
 from .mixer import AdaptiveMixer
 
+DEFAULT_ACTION_KEYS: dict[str, str] = {
+    "volume_up":      "up",
+    "volume_down":    "down",
+    "intensity_up":   "right",
+    "intensity_down": "left",
+    "panic":          "space",
+}
+
 
 class MixerKeyboardController:
-    def __init__(self, mixer: AdaptiveMixer):
+    def __init__(self, mixer: AdaptiveMixer, action_keys: dict | None = None):
         self._mixer = mixer
         self._available_scenes: list = []
         self._scene_cycle_idx: int = 0
         self._current_intensity: int = 0
+        self._action_keys: dict[str, str] = dict(DEFAULT_ACTION_KEYS)
+        if action_keys:
+            self._action_keys.update(
+                {k: v.lower() for k, v in action_keys.items()}
+            )
+
+    def set_action_key(self, action: str, key: str) -> None:
+        """Reassign a key for a mixer action at runtime."""
+        self._action_keys[action] = key.lower()
+
+    def get_action_keys(self) -> dict[str, str]:
+        return dict(self._action_keys)
 
     def set_available_scenes(self, scene_dirs: list):
         """Set the list of available scene directories for cycling."""
@@ -52,36 +72,32 @@ class MixerKeyboardController:
                 print(f"[MixerKeys] Stem '{stem_name}': {state}")
             return
 
-        # Ctrl+Up: mixer master volume up
-        if key_lower in ("up",):
+        # Configurable action keys
+        if key_lower == self._action_keys.get("volume_up", "up"):
             vol = min(self._mixer._master_volume + 0.05, 1.0)
             self._mixer.set_master_volume(vol)
             print(f"[MixerKeys] Master volume: {vol:.2f}")
             return
 
-        # Ctrl+Down: mixer master volume down
-        if key_lower in ("down",):
+        if key_lower == self._action_keys.get("volume_down", "down"):
             vol = max(self._mixer._master_volume - 0.05, 0.0)
             self._mixer.set_master_volume(vol)
             print(f"[MixerKeys] Master volume: {vol:.2f}")
             return
 
-        # Ctrl+Right: intensity up
-        if key_lower in ("right",):
+        if key_lower == self._action_keys.get("intensity_up", "right"):
             self._current_intensity = min(self._current_intensity + 1, 3)
             self._mixer.set_intensity(self._current_intensity)
             print(f"[MixerKeys] Intensity: {self._current_intensity}")
             return
 
-        # Ctrl+Left: intensity down
-        if key_lower in ("left",):
+        if key_lower == self._action_keys.get("intensity_down", "left"):
             self._current_intensity = max(self._current_intensity - 1, 0)
             self._mixer.set_intensity(self._current_intensity)
             print(f"[MixerKeys] Intensity: {self._current_intensity}")
             return
 
-        # Ctrl+Space: panic
-        if key_lower in ("space",):
+        if key_lower == self._action_keys.get("panic", "space"):
             self._mixer.panic()
             self._current_intensity = 0
             print("[MixerKeys] PANIC — all silent")

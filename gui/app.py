@@ -1,8 +1,15 @@
 """
 ConductorSBN – Main GUI Application
-Provides a sidebar to switch between views: Keywords, Soundboard,
-Gestures, Voice FX, and Adaptive Mixer.
+
+Sidebar navigation with:
+  • Resizable sidebar/content split (drag the sash between them)
+  • Per-view ⧉ pop-out buttons — detach any view into its own floating window
+    while the main window continues to work independently
+  • Live theme switching (full UI rebuild, fonts/textures/icons update instantly)
 """
+
+import tkinter as tk
+from tkinter import ttk
 
 import customtkinter as ctk
 from pygame import mixer
@@ -12,13 +19,14 @@ from gui.soundboard_view import SoundboardView
 from gui.gesture_view import GestureView
 from gui.effects_view import EffectsView
 from gui.adaptive_mixer_view import AdaptiveMixerView
-from gui.theme_manager import ThemeManager, open_theme_editor
+from gui.theme_manager import ThemeManager, open_theme_editor, set_theme_manager
+from gui.widgets.textured_frame import TexturedFrame
 
 from core.music_controller import create_music_controller, MusicBindingManager
 from core.gesture_detector import GestureDetector, GestureEvent, HAS_MEDIAPIPE, StemHotkeyManager
 from core.voice_effects import VoiceEffectsProcessor
+import core.hotkeys_config as _hkcfg
 
-# Adaptive mixer — optional, gracefully disabled if dependencies missing
 try:
     from adaptive_mixer import (
         AdaptiveMixer, SceneManager,
@@ -31,51 +39,60 @@ except ImportError as _e:
 
 CONFIG = "config/sound_config.yaml"
 
+# Human-readable labels and default window sizes for each view
+_VIEW_META = {
+    "kw":       ("Keywords",       "800x560"),
+    "sb":       ("Soundboard",     "1000x640"),
+    "gestures": ("Gestures",       "1000x680"),
+    "effects":  ("Voice FX",       "780x540"),
+    "mixer":    ("Adaptive Mixer", "1100x720"),
+}
+
 
 class ConductorApp(ctk.CTk):
-    """Root application window with sidebar navigation."""
+    """Root application window with resizable sidebar + pop-out view support."""
 
-    _ACTIVE_COLOR = ("#3a7ebf", "#1f538d")
+    _ACTIVE_COLOR   = ("#3a7ebf", "#1f538d")
     _INACTIVE_COLOR = "transparent"
+
+    # Popout indicator appended to sidebar button text when view is floating
+    _POPOUT_MARKER = " ↗"
 
     def __init__(self, theme_manager: ThemeManager | None = None):
         super().__init__()
         self.title("ConductorSBN")
         self.geometry("1150x700")
-        self.minsize(920, 520)
+        self.minsize(880, 500)
 
         self._theme_manager = theme_manager or ThemeManager()
+        set_theme_manager(self._theme_manager)
 
         mixer.init()
         mixer.set_num_channels(32)
 
-        # ── Shared subsystems ──────────────────────────────────────
+        # ── Shared subsystems (live across UI rebuilds and pop-outs) ──
         self.music_controller = create_music_controller()
         self.music_controller.load_library("music/")
 
         self.music_bindings = MusicBindingManager()
-
         self.effects_processor = VoiceEffectsProcessor()
 
         self.gesture_detector = GestureDetector(
             on_gesture=lambda e: self.after(0, lambda ev=e: self._handle_gesture(ev)),
             cooldown_seconds=1.0,
             on_volume_change=self._on_gesture_volume,
-            # on_bpm_up=self._on_gesture_bpm_up,  # BPM flick shelved
             use_push_to_detect=True,
         ) if HAS_MEDIAPIPE else _NoOpDetector()
 
-        # ── Adaptive Mixer ─────────────────────────────────────────
-        self.adaptive_mixer = None
-        self._mixer_gesture_ctrl = None
+        self._hotkeys_cfg = _hkcfg.load()
+
+        self.adaptive_mixer       = None
+        self._mixer_gesture_ctrl  = None
         self._mixer_keyboard_ctrl = None
+        self._mixer_scene_mgr     = None
         if _ADAPTIVE_MIXER_AVAILABLE:
             self._init_adaptive_mixer()
 
-        # ── Stem hotkey manager (Ctrl+key combos + global bare keys) ──────────
-        # Callbacks use self.after(0, ...) to route from the pynput thread to main.
-        # on_bare_key fires for every key press without Ctrl — enables soundboard
-        # hotkeys and music-track keys to work even when the window is not focused.
         self._stem_hotkey_mgr = StemHotkeyManager(
             on_stem_toggle=lambda slot: self.after(
                 0, lambda s=slot: self._on_stem_hotkey_toggle(s)
@@ -86,80 +103,174 @@ class ConductorApp(ctk.CTk):
             ),
             on_alt_press=lambda: self.after(0, self._sb_view.toggle_hotkeys),
         )
+        for i, slot in enumerate(self._hotkeys_cfg.get("stem_slots", [])):
+            key = slot.get("key", "")
+            if key and i < 5:
+                self._stem_hotkey_mgr.set_stem_key(i, key)
+        pause = self._hotkeys_cfg.get("pause_key", "")
+        if pause:
+            self._stem_hotkey_mgr.set_pause_key(pause)
 
-        # ── Layout ─────────────────────────────────────────────────
-        self.grid_columnconfigure(1, weight=1)
+        # ── Pop-out state ──────────────────────────────────────────
+        # Maps view_id -> CTkToplevel (windows that are currently floating)
+        self._popouts: dict[str, ctk.CTkToplevel] = {}
+        # Maps view_id -> the live view instance inside the popout
+        self._popout_views: dict[str, ctk.CTkFrame] = {}
+
+        # ── Root layout ────────────────────────────────────────────
+        self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(0, weight=1)
 
+        self._paned: ttk.PanedWindow | None = None
+        self._sidebar_frame = None
+        self._content_frame = None
+        self._current: str | None = None
+        self._kb_binding_id = None
+
+        self._setup_paned()
         self._build_sidebar()
         self._build_content()
-
-        self._current: str | None = None
         self._show_keywords()
+        # Set initial sidebar width after first layout pass
+        self.after(50, lambda: self._set_sash(185))
 
-        # Global hotkey bindings — use bind_all so they fire regardless of which
-        # child widget (including CTkScrollableFrame canvas) has keyboard focus.
-        self.bind_all("<KeyPress>", self._sb_view._on_key, add="+")
+        self._rebind_keypress()
         self.bind_all("<Control-KeyPress>", self._on_mixer_ctrl_key, add="+")
         if self._mixer_keyboard_ctrl:
             self.bind_all("<KeyPress>", self._on_mixer_function_key, add="+")
 
-        # Start gesture status poller
         self.after(2000, self._update_gesture_status)
-        # Start PTD speech key poller (checks every 100ms)
         self.after(500, self._poll_ptd_speech)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
+    # ── PanedWindow (resizable split) ────────────────────────────
+
+    def _setup_paned(self):
+        """Create (or recreate) the horizontal PanedWindow that holds sidebar + content."""
+        if self._paned is not None:
+            self._paned.destroy()
+            self._sidebar_frame = None
+            self._content_frame = None
+
+        self._apply_paned_style()
+        self._paned = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
+        self._paned.grid(row=0, column=0, sticky="nsew")
+
+    def _set_sash(self, pos: int = 185):
+        """Set the sidebar/content sash to a pixel position (called after layout)."""
+        try:
+            self._paned.sashpos(0, pos)
+        except Exception:
+            pass
+
+    def _apply_paned_style(self):
+        """Style the PanedWindow sash to match the active theme."""
+        tm = self._theme_manager
+        bg    = tm.get_color("bg_secondary", "#1A1A1A")
+        sash  = tm.get_color("accent_muted", "#444444")
+
+        style = ttk.Style(self)
+        try:
+            style.configure("Conductor.TPanedwindow", background=bg)
+            style.configure("Sash",
+                            sashthickness=6,
+                            sashpad=2,
+                            background=sash,
+                            bordercolor=sash,
+                            handlesize=0)
+        except Exception:
+            pass
+
     # ── Sidebar ───────────────────────────────────────────────────
+
     def _build_sidebar(self):
-        sb = ctk.CTkFrame(self, width=185, corner_radius=0,
-                          fg_color=("gray88", "gray14"))
-        sb.grid(row=0, column=0, sticky="nsew")
-        sb.grid_propagate(False)
+        tm = self._theme_manager
+
+        sidebar_bg = tm.get_color("bg_primary", "#1A1A1A")
+        self._sidebar_frame = TexturedFrame(
+            self._paned,
+            texture_path=tm.get_texture_path("sidebar"),
+            bg_color=sidebar_bg,
+        )
+        # Add sidebar first (left side); sash controls resize from here
+        self._paned.add(self._sidebar_frame, weight=0)
+
+        sb = self._sidebar_frame.overlay
+        sb.grid_columnconfigure(0, weight=1)
         sb.grid_rowconfigure(6, weight=1)
 
+        # Title
+        fg1 = tm.get_color("fg_primary", "#E8D5A3")
         ctk.CTkLabel(
             sb, text="ConductorSBN",
-            font=ctk.CTkFont(size=17, weight="bold"),
-        ).grid(row=0, column=0, padx=18, pady=(26, 24))
+            font=tm.display_font or ctk.CTkFont(size=17, weight="bold"),
+            text_color=fg1,
+        ).grid(row=0, column=0, columnspan=2, padx=18, pady=(22, 18))
 
-        self._kw_btn = ctk.CTkButton(
-            sb, text="\U0001F3B5  Keywords", width=155, height=38,
-            anchor="w", command=self._show_keywords,
-        )
-        self._kw_btn.grid(row=1, column=0, padx=15, pady=4)
+        body_bold = tm.body_bold_font or ctk.CTkFont(size=12, weight="bold")
 
-        self._sb_btn = ctk.CTkButton(
-            sb, text="\U0001F3B9  Soundboard", width=155, height=38,
-            anchor="w", command=self._show_soundboard,
-        )
-        self._sb_btn.grid(row=2, column=0, padx=15, pady=4)
+        # Each nav row: [main button (fills width)] [⧉ pop-out]
+        _nav = [
+            (1, "\u2009 Keywords",       "keyword",    self._show_keywords,       "kw"),
+            (2, "\u2009 Soundboard",     "soundboard", self._show_soundboard,     "sb"),
+            (3, "\u2009 Gestures",       "gesture",    self._show_gestures,       "gestures"),
+            (4, "\u2009 Voice FX",       "effects",    self._show_effects,        "effects"),
+            (5, "\u2009 Adaptive Mixer", "mixer",      self._show_adaptive_mixer, "mixer"),
+        ]
 
-        self._gesture_btn = ctk.CTkButton(
-            sb, text="\U0001F44B  Gestures", width=155, height=38,
-            anchor="w", command=self._show_gestures,
-        )
-        self._gesture_btn.grid(row=3, column=0, padx=15, pady=4)
+        self._nav_btns: dict[str, ctk.CTkButton] = {}
 
-        self._effects_btn = ctk.CTkButton(
-            sb, text="\U0001F3A4  Voice FX", width=155, height=38,
-            anchor="w", command=self._show_effects,
-        )
-        self._effects_btn.grid(row=4, column=0, padx=15, pady=4)
+        for grid_row, label, icon_name, show_fn, view_id in _nav:
+            row_f = ctk.CTkFrame(sb, fg_color="transparent")
+            row_f.grid(row=grid_row, column=0, padx=10, pady=3, sticky="ew")
+            row_f.grid_columnconfigure(0, weight=1)
 
-        self._mixer_btn = ctk.CTkButton(
-            sb, text="\U0001F3BC  Adaptive Mixer", width=155, height=38,
-            anchor="w", command=self._show_adaptive_mixer,
-        )
-        self._mixer_btn.grid(row=5, column=0, padx=15, pady=4)
+            icon = tm.get_icon(icon_name, (16, 16))
+            btn_kw: dict = dict(
+                height=36, anchor="w", font=body_bold, command=show_fn,
+            )
+            if icon:
+                btn_kw["image"] = icon
+                btn_kw["compound"] = "left"
 
-        # ── Theme section at bottom ────────────────────────────────
-        theme_sep = ctk.CTkFrame(sb, height=1, fg_color=("gray75", "gray30"))
-        theme_sep.grid(row=7, column=0, sticky="ew", padx=12, pady=(0, 6))
+            # Mark if this view is currently popped out
+            display_label = label
+            if view_id in self._popouts:
+                display_label = label + self._POPOUT_MARKER
 
+            nav_btn = ctk.CTkButton(row_f, text=display_label, **btn_kw)
+            nav_btn.grid(row=0, column=0, sticky="ew", padx=(0, 2))
+            self._nav_btns[view_id] = nav_btn
+
+            # Pop-out button (⧉)
+            po_btn = ctk.CTkButton(
+                row_f,
+                text="⧉",
+                width=26, height=36,
+                font=ctk.CTkFont(size=11),
+                fg_color="transparent",
+                hover_color=tm.get_color("bg_tertiary", "gray25"),
+                command=lambda vid=view_id: self._toggle_popout(vid),
+            )
+            po_btn.grid(row=0, column=1)
+
+        # Convenience references for _switch_to / _rebuild_ui
+        self._kw_btn      = self._nav_btns["kw"]
+        self._sb_btn      = self._nav_btns["sb"]
+        self._gesture_btn = self._nav_btns["gestures"]
+        self._effects_btn = self._nav_btns["effects"]
+        self._mixer_btn   = self._nav_btns["mixer"]
+
+        # ── Theme section ──────────────────────────────────────────
+        bord = tm.get_color("border", "gray30")
+        ctk.CTkFrame(sb, height=1, fg_color=bord).grid(
+            row=7, column=0, sticky="ew", padx=12, pady=(0, 6))
+
+        small_font = tm.small_font or ctk.CTkFont(size=11)
         ctk.CTkLabel(
             sb, text="Theme:",
-            font=ctk.CTkFont(size=11),
+            font=small_font,
+            text_color=tm.get_color("fg_secondary", "gray60"),
         ).grid(row=8, column=0, padx=18, pady=(0, 2), sticky="w")
 
         theme_row = ctk.CTkFrame(sb, fg_color="transparent")
@@ -171,75 +282,52 @@ class ConductorApp(ctk.CTk):
             theme_row,
             values=self._theme_manager.all_names(),
             variable=self._theme_var,
-            width=122,
+            width=118,
             font=ctk.CTkFont(size=10),
             command=self._on_theme_change,
         )
         self._theme_menu.grid(row=0, column=0, sticky="ew", padx=(0, 3))
 
-        ctk.CTkButton(
-            theme_row, text="✏", width=28, height=26,
-            font=ctk.CTkFont(size=12),
-            command=self._open_theme_editor,
-        ).grid(row=0, column=1)
+        settings_icon = tm.get_icon("settings", (14, 14))
+        edit_kw: dict = dict(width=26, height=26, font=ctk.CTkFont(size=11),
+                             command=self._open_theme_editor)
+        if settings_icon:
+            edit_kw["image"] = settings_icon
+            edit_kw["text"]  = ""
+        else:
+            edit_kw["text"] = "✏"
+        ctk.CTkButton(theme_row, **edit_kw).grid(row=0, column=1)
 
-        # Notification label (hidden until theme change)
         self._theme_notify_lbl = ctk.CTkLabel(
-            sb, text="",
-            font=ctk.CTkFont(size=9),
-            text_color="orange",
+            sb, text="", font=ctk.CTkFont(size=9), text_color="orange",
         )
         self._theme_notify_lbl.grid(row=10, column=0, padx=12, pady=(0, 12))
 
-    def _on_theme_change(self, name: str):
-        self._theme_manager.apply(name)
-        self._theme_manager.save_theme_preference(name)
-        self._theme_notify_lbl.configure(text="Restart for full effect")
-        self.after(3000, lambda: self._theme_notify_lbl.configure(text=""))
-
-    def _open_theme_editor(self):
-        def on_apply(name: str):
-            # Refresh option menu values (user may have added a new theme)
-            self._theme_menu.configure(values=self._theme_manager.all_names())
-            self._theme_var.set(name)
-            self._on_theme_change(name)
-
-        open_theme_editor(self, self._theme_manager, on_apply)
-
     # ── Content area ──────────────────────────────────────────────
+
     def _build_content(self):
-        self._content = ctk.CTkFrame(self, fg_color="transparent")
-        self._content.grid(row=0, column=1, sticky="nsew", padx=6, pady=6)
-        self._content.grid_columnconfigure(0, weight=1)
-        self._content.grid_rowconfigure(0, weight=1)
+        """Build (or rebuild) all docked views inside the content frame."""
+        if self._content_frame is not None:
+            try:
+                for v in self._all_views:
+                    v.deactivate()
+            except AttributeError:
+                pass
+            self._content_frame.destroy()
 
-        self._kw_view = KeywordView(self._content, CONFIG)
-        self._sb_view = SoundboardView(
-            self._content, CONFIG,
-            music_controller=self.music_controller,
-            music_bindings=self.music_bindings,
-        )
-        self._gesture_view = GestureView(
-            self._content,
-            self.gesture_detector,
-            dispatch_fn=self._handle_gesture_action,
-            mixer_gesture_ctrl=self._mixer_gesture_ctrl,
-            stem_hotkey_mgr=self._stem_hotkey_mgr,
-        )
-        self._effects_view = EffectsView(
-            self._content,
-            self.effects_processor,
-        )
+        # Content frame goes into the paned window (right side)
+        self._content_frame = ctk.CTkFrame(self._paned, fg_color="transparent")
+        self._paned.add(self._content_frame, weight=1)
+        self._content_frame.grid_columnconfigure(0, weight=1)
+        self._content_frame.grid_rowconfigure(0, weight=1)
 
-        # Adaptive Mixer view — always created; shows "unavailable" state if mixer is None
-        self._mixer_view = AdaptiveMixerView(
-            self._content,
-            mixer=self.adaptive_mixer,
-            scene_manager=getattr(self, "_mixer_scene_mgr", None) or _NoOpSceneManager(),
-            music_controller=self.music_controller,
-            music_bindings=self.music_bindings,
-        )
-        # Wire bidirectional gesture ↔ GUI sync
+        # Instantiate all docked views
+        self._kw_view      = self._create_view("kw",       self._content_frame)
+        self._sb_view      = self._create_view("sb",       self._content_frame)
+        self._gesture_view = self._create_view("gestures", self._content_frame)
+        self._effects_view = self._create_view("effects",  self._content_frame)
+        self._mixer_view   = self._create_view("mixer",    self._content_frame)
+
         if self._mixer_gesture_ctrl:
             self._mixer_gesture_ctrl.set_view(self._mixer_view)
 
@@ -252,25 +340,222 @@ class ConductorApp(ctk.CTk):
             self._gesture_btn, self._effects_btn, self._mixer_btn,
         ]
 
+    # ── View factory ──────────────────────────────────────────────
+
+    def _create_view(self, view_id: str, parent) -> ctk.CTkFrame:
+        """
+        Instantiate a fresh view for the given view_id inside parent.
+        All subsystem objects are shared by reference, so state stays in sync.
+        """
+        if view_id == "kw":
+            return KeywordView(parent, CONFIG)
+
+        elif view_id == "sb":
+            return SoundboardView(
+                parent, CONFIG,
+                music_controller=self.music_controller,
+                music_bindings=self.music_bindings,
+            )
+
+        elif view_id == "gestures":
+            return GestureView(
+                parent,
+                self.gesture_detector,
+                dispatch_fn=self._handle_gesture_action,
+                mixer_gesture_ctrl=self._mixer_gesture_ctrl,
+                stem_hotkey_mgr=self._stem_hotkey_mgr,
+                mixer_keyboard_ctrl=self._mixer_keyboard_ctrl,
+                hotkeys_save_fn=_hkcfg.save,
+            )
+
+        elif view_id == "effects":
+            return EffectsView(parent, self.effects_processor)
+
+        elif view_id == "mixer":
+            return AdaptiveMixerView(
+                parent,
+                mixer=self.adaptive_mixer,
+                scene_manager=self._mixer_scene_mgr or _NoOpSceneManager(),
+                music_controller=self.music_controller,
+                music_bindings=self.music_bindings,
+            )
+
+        raise ValueError(f"Unknown view_id: {view_id!r}")
+
+    # ── Pop-out management ────────────────────────────────────────
+
+    def _toggle_popout(self, view_id: str):
+        """Pop a view out to a floating window, or bring it back if already floating."""
+        if view_id in self._popouts:
+            self._close_popout(view_id)
+        else:
+            self._open_popout(view_id)
+
+    def _open_popout(self, view_id: str):
+        """Detach view_id into a floating CTkToplevel window."""
+        label, geometry = _VIEW_META.get(view_id, (view_id.title(), "900x600"))
+
+        win = ctk.CTkToplevel(self)
+        win.title(f"ConductorSBN — {label}")
+        win.geometry(geometry)
+        win.minsize(500, 380)
+
+        # Apply same appearance mode as main window
+        # (CTK Toplevel inherits appearance automatically)
+
+        # Create a fresh view inside the floating window
+        view = self._create_view(view_id, win)
+        view.pack(fill="both", expand=True, padx=6, pady=6)
+
+        # Wire the mixer gesture controller to this view if it's the mixer
+        if view_id == "mixer" and self._mixer_gesture_ctrl:
+            self._mixer_gesture_ctrl.set_view(view)
+
+        # Activate it
+        try:
+            view.activate()
+        except Exception:
+            pass
+
+        self._popouts[view_id] = win
+        self._popout_views[view_id] = view
+
+        # Handle close — return view to docked state
+        win.protocol("WM_DELETE_WINDOW", lambda: self._close_popout(view_id))
+
+        # Update sidebar button to show floating indicator
+        if view_id in self._nav_btns:
+            btn = self._nav_btns[view_id]
+            try:
+                current_text = btn.cget("text")
+                if self._POPOUT_MARKER not in current_text:
+                    btn.configure(text=current_text + self._POPOUT_MARKER)
+            except Exception:
+                pass
+
+        # If this view was the active docked view, switch the main window
+        # to the next available docked view
+        if self._current == view_id:
+            self._current = None
+            self._switch_to_next_docked(exclude=view_id)
+
+    def _close_popout(self, view_id: str):
+        """Close the floating window for view_id and restore the sidebar indicator."""
+        win  = self._popouts.pop(view_id, None)
+        view = self._popout_views.pop(view_id, None)
+
+        if view:
+            try:
+                view.deactivate()
+            except Exception:
+                pass
+
+        if win:
+            # If the mixer gesture ctrl was pointing at the popout view, restore it
+            if view_id == "mixer" and self._mixer_gesture_ctrl:
+                self._mixer_gesture_ctrl.set_view(self._mixer_view)
+            win.destroy()
+
+        # Remove floating indicator from sidebar button
+        if view_id in self._nav_btns:
+            btn = self._nav_btns[view_id]
+            try:
+                current_text = btn.cget("text")
+                btn.configure(text=current_text.replace(self._POPOUT_MARKER, ""))
+            except Exception:
+                pass
+
+    def _switch_to_next_docked(self, exclude: str = ""):
+        """Switch the main window to the first docked (non-popped-out) view."""
+        order = ["kw", "sb", "gestures", "effects", "mixer"]
+        show_fns = {
+            "kw":       self._show_keywords,
+            "sb":       self._show_soundboard,
+            "gestures": self._show_gestures,
+            "effects":  self._show_effects,
+            "mixer":    self._show_adaptive_mixer,
+        }
+        for vid in order:
+            if vid != exclude and vid not in self._popouts:
+                show_fns[vid]()
+                return
+
+    # ── Theme switching ───────────────────────────────────────────
+
+    def _on_theme_change(self, name: str):
+        self._theme_manager.apply(name)
+        self._theme_manager.save_theme_preference(name)
+        prev_view = self._current
+        self._current = None
+        self._rebuild_ui(prev_view)
+
+    def _rebind_keypress(self):
+        # Bind once via a lambda so theme rebuilds don't accumulate stale bindings.
+        # The lambda always routes to the current self._sb_view at call time.
+        if self._kb_binding_id is not None:
+            return
+        self._kb_binding_id = self.bind_all(
+            "<KeyPress>", lambda e: self._sb_view._on_key(e), add="+"
+        )
+
+    def _rebuild_ui(self, restore_view: str | None = None):
+        """Full UI rebuild: recreate PanedWindow, sidebar, and all docked views."""
+        # Close all pop-out windows cleanly before rebuild
+        for vid in list(self._popouts.keys()):
+            self._close_popout(vid)
+
+        self._apply_paned_style()
+        self._setup_paned()
+        self._build_sidebar()
+        self._build_content()
+        self._rebind_keypress()
+        self.after(50, lambda: self._set_sash(185))
+
+        _view_map = {
+            "kw":       self._show_keywords,
+            "sb":       self._show_soundboard,
+            "gestures": self._show_gestures,
+            "effects":  self._show_effects,
+            "mixer":    self._show_adaptive_mixer,
+        }
+        _view_map.get(restore_view, self._show_keywords)()
+
+        self._theme_menu.configure(values=self._theme_manager.all_names())
+        self._theme_var.set(self._theme_manager._current_name)
+
+    def _open_theme_editor(self):
+        open_theme_editor(self, self._theme_manager,
+                          on_apply=lambda name: self._on_theme_change(name))
+
     # ── Navigation ────────────────────────────────────────────────
+
     def _switch_to(self, view_id: str, view, btn):
+        # If the target is currently floating, just focus its window instead
+        if view_id in self._popouts:
+            try:
+                self._popouts[view_id].focus()
+                self._popouts[view_id].lift()
+            except Exception:
+                pass
+            return
+
         if self._current == view_id:
             return
-        # Deactivate current view
+
         for v in self._all_views:
             try:
                 v.deactivate()
             except Exception:
                 pass
             v.grid_forget()
-        # Activate new view
+
         self._current = view_id
         view.grid(row=0, column=0, sticky="nsew")
         try:
             view.activate()
         except Exception:
             pass
-        # Update button highlights
+
         for b in self._all_btns:
             b.configure(fg_color=self._INACTIVE_COLOR)
         btn.configure(fg_color=self._ACTIVE_COLOR)
@@ -281,7 +566,8 @@ class ConductorApp(ctk.CTk):
 
     def _show_soundboard(self):
         self._switch_to("sb", self._sb_view, self._sb_btn)
-        self._sb_view.activate()
+        if "sb" not in self._popouts:
+            self._sb_view.activate()
 
     def _show_gestures(self):
         self._switch_to("gestures", self._gesture_view, self._gesture_btn)
@@ -293,8 +579,8 @@ class ConductorApp(ctk.CTk):
         self._switch_to("mixer", self._mixer_view, self._mixer_btn)
 
     # ── Adaptive Mixer init ───────────────────────────────────────
+
     def _init_adaptive_mixer(self):
-        """Initialize the adaptive mixer subsystem."""
         try:
             import yaml as _yaml
             try:
@@ -304,34 +590,38 @@ class ConductorApp(ctk.CTk):
             except Exception:
                 library_path = "assets/music/scenes"
 
-            self.adaptive_mixer = AdaptiveMixer()
-            self._mixer_scene_mgr = SceneManager(library_path)
-            self._mixer_gesture_ctrl = MixerGestureController(self.adaptive_mixer)
-            # Seed default stem names (index=bass, middle=drums, ring=guitar, pinky=other, thumb=piano)
+            self.adaptive_mixer       = AdaptiveMixer()
+            self._mixer_scene_mgr     = SceneManager(library_path)
+            self._mixer_gesture_ctrl  = MixerGestureController(self.adaptive_mixer)
             self._mixer_gesture_ctrl.set_stem_combo_targets(
                 ["bass", "drums", "guitar", "other", "piano"]
             )
-            self._mixer_keyboard_ctrl = MixerKeyboardController(self.adaptive_mixer)
+            self._mixer_keyboard_ctrl = MixerKeyboardController(
+                self.adaptive_mixer,
+                action_keys=self._hotkeys_cfg.get("mixer_actions"),
+            )
             self._mixer_keyboard_ctrl.set_available_scenes(
                 self._mixer_scene_mgr.get_scene_paths()
             )
         except Exception as e:
             print(f"[App] Adaptive mixer init failed: {e}")
-            self.adaptive_mixer = None
-            self._mixer_scene_mgr = None
-            self._mixer_gesture_ctrl = None
+            self.adaptive_mixer       = None
+            self._mixer_scene_mgr     = None
+            self._mixer_gesture_ctrl  = None
             self._mixer_keyboard_ctrl = None
 
+    # ── Ctrl key handler ─────────────────────────────────────────
+
     def _on_mixer_ctrl_key(self, event):
-        """Handle Ctrl+key presses — routes to stem hotkeys and mixer controller."""
-        # Skip if an Entry widget has focus (user is typing, not triggering hotkeys)
         import tkinter as _tk
         if isinstance(event.widget, _tk.Entry):
-            return
+            try:
+                if str(event.widget.cget("state")) == "normal":
+                    return
+            except Exception:
+                return
 
         key = event.keysym.lower()
-
-        # Stem slot hotkeys (Ctrl+Q/W/E/R/T by default, or whatever the user set)
         if self._stem_hotkey_mgr:
             stem_keys = self._stem_hotkey_mgr.get_stem_keys()
             if key in stem_keys:
@@ -341,20 +631,17 @@ class ConductorApp(ctk.CTk):
                 self._on_pause_hotkey()
                 return
 
-        # Numeric/arrow/space keys → adaptive mixer controller
         if self._mixer_keyboard_ctrl:
             self._mixer_keyboard_ctrl.handle_ctrl_key(event.keysym)
 
     def _on_mixer_function_key(self, event):
-        """Handle function key presses for scene loading."""
         if self._mixer_keyboard_ctrl and event.keysym.upper().startswith("F"):
-            keysym = event.keysym.upper()
-            if keysym[1:].isdigit():
+            if event.keysym.upper()[1:].isdigit():
                 self._mixer_keyboard_ctrl.handle_function_key(event.keysym)
 
     # ── Gesture dispatcher ────────────────────────────────────────
+
     def _handle_gesture(self, event: GestureEvent):
-        """Central gesture dispatcher — runs on main thread."""
         if self._mixer_gesture_ctrl:
             self._mixer_gesture_ctrl.process_gesture(
                 event.gesture.name, event.confidence
@@ -363,43 +650,35 @@ class ConductorApp(ctk.CTk):
             self._handle_mixer_action(event.action)
 
     def _update_gesture_status(self):
-        """Push gesture detector on/off state to the mixer view status bar."""
-        if hasattr(self, "_mixer_view"):
-            try:
-                self._mixer_view.set_gesture_active(self.gesture_detector.is_running)
-            except Exception:
-                pass
+        # Update both the docked view and any floating mixer view
+        for mv in [
+            getattr(self, "_mixer_view", None),
+            self._popout_views.get("mixer"),
+        ]:
+            if mv is not None:
+                try:
+                    mv.set_gesture_active(self.gesture_detector.is_running)
+                except Exception:
+                    pass
         self.after(2000, self._update_gesture_status)
 
     def _handle_mixer_action(self, action: str):
-        """Route a gesture action to all audio pipelines."""
-        print(f"[App] gesture action: {action}")
-
         if action == "fade_in":
-            # Only resume/fade if music was already playing or paused —
-            # never auto-start music that was never played by the user.
             from core.music_controller import PlaybackState
-            mc_state = self.music_controller.get_state()
-            if mc_state != PlaybackState.STOPPED:
+            if self.music_controller.get_state() != PlaybackState.STOPPED:
                 self.music_controller.resume()
                 self.music_controller.fade_in()
-            # Restore adaptive mixer volume
             if self.adaptive_mixer:
                 self.adaptive_mixer.set_master_volume(1.0)
-            # Sync rotation baseline so it doesn't fight the restored volume
-            target_vol = self.music_controller.get_volume()
-            self.gesture_detector.sync_rotation_volume(target_vol)
+            self.gesture_detector.sync_rotation_volume(self.music_controller.get_volume())
             if self._mixer_gesture_ctrl:
                 self._mixer_gesture_ctrl._notify_view()
 
         elif action == "fade_out":
-            # Fade out pygame music and all soundboard channels
             self.music_controller.fade_out()
             mixer.fadeout(2000)
-            # Silence adaptive mixer
             if self.adaptive_mixer:
                 self.adaptive_mixer.set_master_volume(0.0)
-            # Sync rotation baseline to 0 so it doesn't fight the silence
             self.gesture_detector.sync_rotation_volume(0.0)
             if self._mixer_gesture_ctrl:
                 self._mixer_gesture_ctrl._notify_view()
@@ -408,118 +687,90 @@ class ConductorApp(ctk.CTk):
             self._mixer_gesture_ctrl.handle_bpm_up()
 
         elif "_stem_" in action and self._mixer_gesture_ctrl:
-            # e.g. "index_stem_up" → finger="index", direction="up"
             parts = action.split("_stem_")
             if len(parts) == 2:
                 self._mixer_gesture_ctrl.handle_stem_direction(parts[0], parts[1])
 
-    # ── Continuous gesture handlers ───────────────────────────────────────────
-
     def _on_gesture_volume(self, volume: float):
-        """Called from detector thread — update all audio pipelines (thread-safe)."""
-        # Route to pygame music (volume is stored and applied if playing/paused)
         self.music_controller.set_volume(volume)
-        # Route to adaptive mixer
         if self.adaptive_mixer:
             self.adaptive_mixer.set_master_volume(volume)
 
     def _on_gesture_bpm_up(self):
-        """Called from detector thread — raise BPM (thread-safe clock access)."""
         if self._mixer_gesture_ctrl:
             self._mixer_gesture_ctrl.handle_bpm_up()
 
     # ── Stem hotkey callbacks ─────────────────────────────────────
-    def _on_stem_hotkey_toggle(self, slot: int):
-        """
-        Toggle a stem on/off via Ctrl+key. Checks current state and fires
-        the appropriate stem_up or stem_down action.
-        Runs on main thread (routed via self.after).
-        """
-        _FINGER_NAMES = ["index", "middle", "ring", "pinky", "thumb"]
-        if slot >= len(_FINGER_NAMES):
-            return
-        finger = _FINGER_NAMES[slot]
 
-        # Determine current state from the adaptive mixer
+    def _on_stem_hotkey_toggle(self, slot: int):
+        _FINGERS = ["index", "middle", "ring", "pinky", "thumb"]
+        if slot >= len(_FINGERS):
+            return
+        finger = _FINGERS[slot]
         if self.adaptive_mixer and self._mixer_gesture_ctrl:
-            stem_id = (
-                self._mixer_gesture_ctrl._stem_combo_targets[slot]
-                if slot < len(self._mixer_gesture_ctrl._stem_combo_targets)
-                else ""
-            )
+            targets = self._mixer_gesture_ctrl._stem_combo_targets
+            stem_id = targets[slot] if slot < len(targets) else ""
             if stem_id:
-                status = self.adaptive_mixer.get_stem_status()
+                status     = self.adaptive_mixer.get_stem_status()
                 is_audible = status.get(stem_id, {}).get("is_audible", False)
-                direction = "down" if is_audible else "up"
-                self._handle_mixer_action(f"{finger}_stem_{direction}")
-                print(f"[Hotkey] Ctrl+stem {finger} → {direction} (stem: {stem_id})")
+                self._handle_mixer_action(
+                    f"{finger}_stem_{'down' if is_audible else 'up'}"
+                )
                 return
         print(f"[Hotkey] Ctrl+stem slot {slot} — no stem assigned or mixer not loaded")
 
     def _on_pause_hotkey(self):
-        """
-        Toggle pause/resume on the pygame music player via Ctrl+key.
-        Runs on main thread (routed via self.after).
-        """
         from core.music_controller import PlaybackState
         state = self.music_controller.get_state()
         if state == PlaybackState.PLAYING:
             self.music_controller.pause()
-            print("[Hotkey] Ctrl+pause → paused")
         elif state == PlaybackState.PAUSED:
             self.music_controller.resume()
-            print("[Hotkey] Ctrl+pause → resumed")
 
     def _poll_ptd_speech(self):
-        """Periodically sync the PTD speech key state to the soundboard listener."""
         try:
-            speech_active = self.gesture_detector.ptd_speech_active
-            self._sb_view.set_ptd_speech(speech_active)
+            self._sb_view.set_ptd_speech(self.gesture_detector.ptd_speech_active)
         except Exception:
             pass
-        self.after(100, self._poll_ptd_speech)
+        # Also update floating soundboard if open
+        floating_sb = self._popout_views.get("sb")
+        if floating_sb is not None:
+            try:
+                floating_sb.set_ptd_speech(self.gesture_detector.ptd_speech_active)
+            except Exception:
+                pass
+        self.after(500, self._poll_ptd_speech)
 
     def _handle_gesture_action(self, action: str):
-        """Preview a gesture action — used by GestureView for testing only."""
         if action == "cut_all":
             mixer.stop()
 
-    # ── Voice command dispatcher (called from soundboard_view) ────
     def handle_music_voice_command(self, action: str):
-        """Route a voice command to the music controller."""
         mc = self.music_controller
-        if action == "resume":
-            mc.resume()
-        elif action == "pause":
-            mc.pause()
-        elif action == "stop":
-            mc.stop()
-        elif action == "next":
-            mc.play_next()
-        elif action == "previous":
-            mc.play_previous()
-        elif action == "fade_in":
-            mc.fade_in()
-        elif action == "fade_out":
-            mc.fade_out()
+        _cmds = {
+            "resume": mc.resume, "pause": mc.pause, "stop": mc.stop,
+            "next": mc.play_next, "previous": mc.play_previous,
+            "fade_in": mc.fade_in, "fade_out": mc.fade_out,
+        }
+        if action in _cmds:
+            _cmds[action]()
 
     def handle_effect_voice_command(self, preset_name: str):
-        """Switch voice effect preset by name."""
         from core.voice_effects import EffectPreset
         try:
-            preset = EffectPreset[preset_name.upper()]
-            self.effects_processor.set_preset(preset)
+            self.effects_processor.set_preset(EffectPreset[preset_name.upper()])
         except KeyError:
             pass
 
     def _on_close(self):
-        """Clean up background threads before closing."""
+        # Close all floating windows cleanly
+        for vid in list(self._popouts.keys()):
+            self._close_popout(vid)
         self.gesture_detector.stop()
         self._stem_hotkey_mgr.stop()
         self.destroy()
 
     def destroy(self):
-        """Clean up all subsystems on exit."""
         if self.adaptive_mixer:
             try:
                 self.adaptive_mixer.cleanup()
@@ -528,32 +779,32 @@ class ConductorApp(ctk.CTk):
         super().destroy()
 
 
+# ── Placeholder stubs ─────────────────────────────────────────────────────────
+
 class _NoOpSceneManager:
-    """Placeholder when adaptive mixer is unavailable."""
     def scan(self): pass
     def get_scene_list(self): return []
     def get_scene_paths(self): return []
 
 
 class _NoOpDetector:
-    """Placeholder when MediaPipe is unavailable."""
-    is_running = False
-    camera_index = 0
-    cooldown_seconds = 1.0
-    frame_callback = None
+    is_running         = False
+    camera_index       = 0
+    cooldown_seconds   = 1.0
+    frame_callback     = None
     ptd_gesture_active = True
-    ptd_speech_active = True
+    ptd_speech_active  = True
 
     def start(self): pass
     def stop(self): pass
     def sync_rotation_volume(self, v: float): pass
 
 
+# ── Entry point ───────────────────────────────────────────────────────────────
+
 def main():
-    # Initialize theme manager and apply saved theme BEFORE creating any CTK widgets
     theme_manager = ThemeManager()
-    saved_theme = theme_manager.load_saved_theme_name()
-    theme_manager.apply(saved_theme)
+    theme_manager.apply(theme_manager.load_saved_theme_name())
 
     app = ConductorApp(theme_manager=theme_manager)
     app.mainloop()

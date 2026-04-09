@@ -12,6 +12,7 @@ import customtkinter as ctk
 import yaml
 from pygame import mixer
 from tkinter import filedialog
+from gui.theme_manager import get_theme_manager
 
 
 class KeywordView(ctk.CTkFrame):
@@ -56,9 +57,11 @@ class KeywordView(ctk.CTkFrame):
         panel.grid_columnconfigure(0, weight=1)
         panel.grid_rowconfigure(2, weight=1)
 
+        _tm = get_theme_manager()
         ctk.CTkLabel(
             panel, text="Keywords",
-            font=ctk.CTkFont(size=14, weight="bold"),
+            font=_tm.display_font or ctk.CTkFont(size=14, weight="bold"),
+            text_color=_tm.get_color("fg_primary", "#E8D5A3") if _tm.is_narrative_theme() else None,
         ).grid(row=0, column=0, columnspan=2, sticky="w", padx=15, pady=(12, 4))
 
         # Search + Add bar
@@ -67,7 +70,8 @@ class KeywordView(ctk.CTkFrame):
         toolbar.grid_columnconfigure(0, weight=1)
 
         self._search_var = ctk.StringVar()
-        self._search_var.trace_add("write", lambda *_: self._refresh_list())
+        self._search_debounce_job = None
+        self._search_var.trace_add("write", lambda *_: self._debounced_refresh())
         ctk.CTkEntry(
             toolbar, placeholder_text="Search…", textvariable=self._search_var,
         ).grid(row=0, column=0, sticky="ew", padx=(0, 5))
@@ -155,6 +159,11 @@ class KeywordView(ctk.CTkFrame):
         ).grid(row=0, column=1, sticky="ew", padx=(5, 0))
 
     # ── List helpers ──────────────────────────────────────────────────
+    def _debounced_refresh(self):
+        if self._search_debounce_job is not None:
+            self.after_cancel(self._search_debounce_job)
+        self._search_debounce_job = self.after(250, self._refresh_list)
+
     def _refresh_list(self):
         for w in self._list_frame.winfo_children():
             w.destroy()

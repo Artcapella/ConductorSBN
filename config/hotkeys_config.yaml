@@ -1,0 +1,24 @@
+# ConductorSBN — Hotkey Configuration
+# Edit this file directly, or use the Gestures panel inside the app.
+# Changes made in-app are saved here automatically.
+
+# Ctrl+<key> to toggle each gesture-finger stem slot.
+stem_slots:
+  - key: q   # Slot 0 — Index
+  - key: w   # Slot 1 — Middle
+  - key: e   # Slot 2 — Ring
+  - key: r   # Slot 3 — Pinky
+  - key: t   # Slot 4 — Thumb
+
+# Ctrl+<key> to pause / resume music playback.
+pause_key: p
+
+# Ctrl+<key> for adaptive-mixer actions.
+# Use plain key names: letters (a-z), digits (0-9), or special names
+# like: up, down, left, right, space, f1 … f12, tab, etc.
+mixer_actions:
+  volume_up:      up
+  volume_down:    down
+  intensity_up:   right
+  intensity_down: left
+  panic:          space

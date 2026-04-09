@@ -23,7 +23,10 @@
       "Bash(python -m py_compile gui/keyword_view.py)",
       "Bash(python -m py_compile gui/effects_view.py)",
       "Bash(python -c \"from gui.theme_manager import ThemeManager, open_theme_editor; print\\(''''theme_manager imports OK''''\\)\")",
-      "Bash(ls -la \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\\\\dist\\\\ConductorSBN\"\" | head -20 && du -sh \"c:UserscaydeDesktopConductorSBNdistConductorSBN/ \")"
+      "Bash(ls -la \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\\\\dist\\\\ConductorSBN\"\" | head -20 && du -sh \"c:UserscaydeDesktopConductorSBNdistConductorSBN/ \")",
+      "Bash(python -c \"import core.hotkeys_config as h; print\\(h.load\\(\\)\\)\")",
+      "Bash(python -c ':*)",
+      "Bash(python -m py_compile gui/widgets/textured_frame.py)"
     ],
     "additionalDirectories": [
       "c:\\Users\\cayde\\Desktop\\ConductorSBN"

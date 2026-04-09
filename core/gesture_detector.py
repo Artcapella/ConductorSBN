@@ -374,10 +374,17 @@ class StemHotkeyManager:
     @staticmethod
     def _key_str(key) -> str:
         """Convert a pynput key object to a lowercase string."""
+        # KeyCode objects have .char (may be None for OEM/dead keys)
         try:
-            return key.char.lower()          # regular character key
+            if key.char is not None:
+                return key.char.lower()
         except AttributeError:
-            return key.name.lower()          # special key (space, tab, f1 …)
+            pass
+        # Key enum objects have .name (space, tab, f1, …)
+        try:
+            return key.name.lower()
+        except AttributeError:
+            return ""                         # unknown key — ignore safely
 
     def _start_listener(self):
         try:

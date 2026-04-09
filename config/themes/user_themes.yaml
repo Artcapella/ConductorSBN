@@ -1,0 +1,10 @@
+themes:
+  My Custom Theme:
+    accent: '#D2691E'
+    accent_hover: '#E8842A'
+    accent_light: '#D2691E'
+    appearance: light
+    danger: '#C0392B'
+    danger_hover: '#C0392B'
+    success: '#D4A037'
+    success_hover: '#D4A037'

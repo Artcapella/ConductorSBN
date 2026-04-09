@@ -14,6 +14,7 @@ except ImportError:
     HAS_SD = False
 
 from core.voice_effects import EffectPreset, HAS_PEDALBOARD, HAS_SD as FX_HAS_SD
+from gui.theme_manager import get_theme_manager
 
 
 PRESET_DESCRIPTIONS = {
@@ -61,9 +62,10 @@ class EffectsView(ctk.CTkFrame):
 
         # Enable toggle
         self._enabled_var = tk.BooleanVar(value=False)
+        _tm = get_theme_manager()
         self._enable_btn = ctk.CTkButton(
             bar, text="🎙 Enable Voice FX", width=180, height=36,
-            font=ctk.CTkFont(size=13),
+            font=_tm.body_bold_font or ctk.CTkFont(size=13, weight="bold"),
             command=self._toggle_fx)
         self._enable_btn.grid(row=0, column=0, padx=10, pady=8)
 
@@ -91,9 +93,12 @@ class EffectsView(ctk.CTkFrame):
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 4), pady=0)
         left.grid_columnconfigure(0, weight=1)
 
-        ctk.CTkLabel(left, text="Effect Presets",
-                     font=ctk.CTkFont(size=14, weight="bold")
-                     ).grid(row=0, column=0, padx=12, pady=(12, 8), sticky="w")
+        _tm = get_theme_manager()
+        ctk.CTkLabel(
+            left, text="Effect Presets",
+            font=_tm.display_font or ctk.CTkFont(size=14, weight="bold"),
+            text_color=_tm.get_color("fg_primary", "#E8D5A3") if _tm.is_narrative_theme() else None,
+        ).grid(row=0, column=0, padx=12, pady=(12, 8), sticky="w")
 
         # Preset grid (2 columns)
         preset_grid = ctk.CTkFrame(left, fg_color="transparent")
@@ -253,7 +258,7 @@ class EffectsView(ctk.CTkFrame):
     # ── Level meters ──────────────────────────────────────────────
     def _schedule_meters(self):
         self._update_meters()
-        self._meter_job = self.after(66, self._schedule_meters)
+        self._meter_job = self.after(150, self._schedule_meters)
 
     def _update_meters(self):
         # Scale level (typically 0-0.1 range) to 0-1 for progress bar

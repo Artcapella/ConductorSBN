@@ -16,6 +16,7 @@ import sounddevice as sd
 import vosk
 import yaml
 from pygame import mixer
+from gui.theme_manager import get_theme_manager
 
 
 MUSIC_VOICE_COMMANDS = {
@@ -159,9 +160,11 @@ class SoundboardView(ctk.CTkFrame):
         card.grid_propagate(False)
         card.grid_columnconfigure(0, weight=1)
 
+        _tm = get_theme_manager()
         ctk.CTkLabel(
             card, text=key.upper(),
-            font=ctk.CTkFont(size=18, weight="bold"),
+            font=_tm.body_bold_font or ctk.CTkFont(size=14, weight="bold"),
+            text_color=_tm.get_color("accent", None) if _tm.is_narrative_theme() else None,
         ).grid(row=0, column=0, pady=(10, 2))
 
         name = bind.get("name", bind.get("file", ""))
@@ -233,7 +236,10 @@ class SoundboardView(ctk.CTkFrame):
         # Don't intercept typing in entry fields / combo boxes
         if isinstance(event.widget, tk.Entry):
             return
-        if event.widget.winfo_toplevel() != self.winfo_toplevel():
+        try:
+            if event.widget.winfo_toplevel() != self.winfo_toplevel():
+                return
+        except Exception:
             return
         # Never fire soundboard/music bindings when Ctrl is held —
         # those combos are reserved for stem hotkeys.

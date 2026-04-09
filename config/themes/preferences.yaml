@@ -1,1 +1,8 @@
-theme: "Amethyst \xB7 Dark"
+texture_settings:
+  My Custom Theme:
+    enabled: true
+    overrides:
+      header_accent: assets/textures/herringbone.png
+      panel: assets/textures/dark-paths.png
+      sidebar: assets/textures/Bark006.png
+theme: My Custom Theme

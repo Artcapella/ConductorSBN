@@ -19,6 +19,7 @@ except ImportError:
 from core.gesture_detector import (
     Gesture, GESTURE_ACTIONS, list_cameras, HAS_MEDIAPIPE,
 )
+from gui.theme_manager import get_theme_manager
 
 
 AVAILABLE_ACTIONS = [
@@ -47,16 +48,22 @@ _DEFAULT_HOTKEYS = ["q", "w", "e", "r", "t"]
 
 
 def _section_header(parent, text: str) -> ctk.CTkFrame:
-    """Creates a compact labeled section separator."""
+    """Creates a compact labeled section separator using the active theme accent."""
+    tm = get_theme_manager()
+    accent = tm.get_color("accent", "#888888") if tm.is_narrative_theme() else None
+    sep_color = accent if accent else ("gray75", "gray35")
+    label_color = tm.get_color("fg_secondary", "gray55") if tm.is_narrative_theme() else ("gray50", "gray55")
+    small_font = tm.small_font or ctk.CTkFont(size=9, weight="bold")
+
     f = ctk.CTkFrame(parent, fg_color="transparent")
     f.pack(fill="x", padx=6, pady=(8, 2))
     ctk.CTkLabel(
         f, text=text.upper(),
-        font=ctk.CTkFont(size=9, weight="bold"),
-        text_color=("gray50", "gray55"),
+        font=small_font,
+        text_color=label_color,
         anchor="w",
     ).pack(side="left", padx=2)
-    ctk.CTkFrame(f, height=1, fg_color=("gray75", "gray35")).pack(
+    ctk.CTkFrame(f, height=1, fg_color=sep_color).pack(
         side="left", fill="x", expand=True, padx=(6, 2), pady=1
     )
     return f
@@ -69,12 +76,15 @@ class GestureView(ctk.CTkFrame):
     PREVIEW_H = 360
 
     def __init__(self, parent, gesture_detector, dispatch_fn,
-                 mixer_gesture_ctrl=None, stem_hotkey_mgr=None):
+                 mixer_gesture_ctrl=None, stem_hotkey_mgr=None,
+                 mixer_keyboard_ctrl=None, hotkeys_save_fn=None):
         super().__init__(parent, fg_color="transparent")
         self.detector = gesture_detector
         self.dispatch = dispatch_fn
         self._mixer_ctrl = mixer_gesture_ctrl
         self._stem_hotkey_mgr = stem_hotkey_mgr
+        self._mixer_keyboard_ctrl = mixer_keyboard_ctrl
+        self._hotkeys_save_fn = hotkeys_save_fn
 
         self._gesture_action_map: dict[str, str] = {
             g: GESTURE_ACTIONS[Gesture[g]].value if hasattr(GESTURE_ACTIONS[Gesture[g]], 'value')
@@ -114,9 +124,11 @@ class GestureView(ctk.CTkFrame):
         panel.grid_rowconfigure(1, weight=1)
         panel.grid_columnconfigure(0, weight=1)
 
+        _tm = get_theme_manager()
         ctk.CTkLabel(
             panel, text="Webcam Preview",
-            font=ctk.CTkFont(size=14, weight="bold"),
+            font=_tm.display_font or ctk.CTkFont(size=14, weight="bold"),
+            text_color=_tm.get_color("fg_primary", "#E8D5A3") if _tm.is_narrative_theme() else None,
         ).grid(row=0, column=0, padx=12, pady=(12, 4), sticky="w")
 
         if not HAS_MEDIAPIPE or not HAS_CV2:
@@ -192,6 +204,7 @@ class GestureView(ctk.CTkFrame):
         self._build_rotation_section(scroll)
         # self._build_bpm_section(scroll)  # BPM flick shelved
         self._build_stems_and_hotkeys_section(scroll)
+        self._build_mixer_hotkeys_section(scroll)
         self._build_bindings_section_collapsible(scroll)
 
     # ── Section: Camera & detection ───────────────────────────────
@@ -508,6 +521,78 @@ class GestureView(ctk.CTkFrame):
         entry.bind("<FocusIn>", on_focus_in)
         entry.bind("<Key>", on_key)
 
+    # ── Section: Mixer Action Hotkeys ─────────────────────────────
+    _MIXER_ACTION_LABELS: list[tuple[str, str]] = [
+        ("volume_up",      "Vol Up"),
+        ("volume_down",    "Vol Down"),
+        ("intensity_up",   "Intensity +"),
+        ("intensity_down", "Intensity −"),
+        ("panic",          "Panic/Mute All"),
+    ]
+
+    def _build_mixer_hotkeys_section(self, parent):
+        """Ctrl+key bindings for adaptive-mixer actions."""
+        _section_header(parent, "Mixer Hotkeys  (Ctrl+key)")
+
+        self._mixer_action_vars: dict[str, ctk.StringVar] = {}
+
+        # Pull current keys from controller if available
+        current_keys: dict[str, str] = {}
+        if self._mixer_keyboard_ctrl:
+            current_keys = self._mixer_keyboard_ctrl.get_action_keys()
+        else:
+            from adaptive_mixer.keyboard_controller import DEFAULT_ACTION_KEYS
+            current_keys = dict(DEFAULT_ACTION_KEYS)
+
+        for action, label in self._MIXER_ACTION_LABELS:
+            row = ctk.CTkFrame(parent, fg_color="transparent")
+            row.pack(fill="x", padx=10, pady=1)
+
+            ctk.CTkLabel(
+                row, text=label,
+                font=ctk.CTkFont(size=10), anchor="w",
+            ).pack(side="left", expand=True, fill="x")
+
+            ctk.CTkLabel(
+                row, text="Ctrl+",
+                font=ctk.CTkFont(size=10), text_color=("gray50", "gray55"),
+            ).pack(side="left")
+
+            raw = current_keys.get(action, "?")
+            var = ctk.StringVar(value=raw.upper())
+            self._mixer_action_vars[action] = var
+
+            entry = ctk.CTkEntry(
+                row, textvariable=var,
+                width=52, height=24,
+                font=ctk.CTkFont(size=10, weight="bold"),
+                justify="center",
+            )
+            entry.pack(side="left", padx=(0, 2))
+            self._wire_mixer_key_capture(entry, var, action)
+
+    def _wire_mixer_key_capture(self, entry: ctk.CTkEntry,
+                                var: ctk.StringVar, action: str):
+        """Key-capture handler for a mixer action entry."""
+        def on_focus_in(e):
+            entry._orig_before_capture = var.get()
+            var.set("…")
+
+        def on_key(e):
+            ignore = {"control_l", "control_r", "alt_l", "alt_r",
+                      "shift_l", "shift_r", "caps_lock", "tab"}
+            sym = e.keysym.lower()
+            if sym == "escape":
+                var.set(getattr(entry, "_orig_before_capture", var.get()))
+            elif sym not in ignore:
+                var.set(sym.upper())
+                self._on_mixer_action_key_change(action, sym)
+            entry.master.after(0, entry.master.focus_set)
+            return "break"
+
+        entry.bind("<FocusIn>", on_focus_in)
+        entry.bind("<Key>", on_key)
+
     # ── Section: Discrete Gesture Bindings (collapsible) ─────────
     def _build_bindings_section_collapsible(self, parent):
         _section_header(parent, "Gesture Bindings")
@@ -748,7 +833,39 @@ class GestureView(ctk.CTkFrame):
     def _on_stem_hotkey_change(self, slot: int, key: str):
         if self._stem_hotkey_mgr:
             self._stem_hotkey_mgr.set_stem_key(slot, key)
+        self._save_hotkeys()
 
     def _on_pause_hotkey_change(self, key: str):
         if self._stem_hotkey_mgr:
             self._stem_hotkey_mgr.set_pause_key(key)
+        self._save_hotkeys()
+
+    def _on_mixer_action_key_change(self, action: str, key: str):
+        if self._mixer_keyboard_ctrl:
+            self._mixer_keyboard_ctrl.set_action_key(action, key)
+        self._save_hotkeys()
+
+    def _save_hotkeys(self):
+        """Collect current hotkey state and persist via the save callback."""
+        if not self._hotkeys_save_fn:
+            return
+        stem_keys = (
+            self._stem_hotkey_mgr.get_stem_keys()
+            if self._stem_hotkey_mgr
+            else [v.get().lower() for v in self._hotkey_stem_vars]
+        )
+        pause_key = (
+            self._stem_hotkey_mgr.get_pause_key()
+            if self._stem_hotkey_mgr
+            else self._hotkey_pause_var.get().lower()
+        )
+        mixer_actions = (
+            self._mixer_keyboard_ctrl.get_action_keys()
+            if self._mixer_keyboard_ctrl
+            else {a: v.get().lower() for a, v in self._mixer_action_vars.items()}
+        )
+        self._hotkeys_save_fn({
+            "stem_slots": [{"key": k} for k in stem_keys],
+            "pause_key": pause_key,
+            "mixer_actions": mixer_actions,
+        })

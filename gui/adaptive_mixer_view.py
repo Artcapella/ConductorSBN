@@ -26,6 +26,7 @@ from tkinter import filedialog
 
 import customtkinter as ctk
 import yaml
+from gui.theme_manager import get_theme_manager
 
 
 MIXER_CONFIG_PATH = "config/mixer_config.yaml"
@@ -62,7 +63,7 @@ def _save_library_path(path: str):
 class AdaptiveMixerView(ctk.CTkFrame):
     """Full-featured GUI panel for the adaptive music mixing system."""
 
-    POLL_MS = 100  # Slider/status refresh rate
+    POLL_MS = 200  # Slider/status refresh rate
 
     def __init__(self, parent, mixer, scene_manager,
                  music_controller=None, music_bindings=None):
@@ -126,26 +127,50 @@ class AdaptiveMixerView(ctk.CTkFrame):
 
     # ── Layout ────────────────────────────────────────────────────
 
+    def _accent_divider(self, row: int):
+        """Thin accent-colored horizontal divider between major sections."""
+        _tm = get_theme_manager()
+        accent = _tm.get_color("accent_muted", "gray30") if _tm.is_narrative_theme() else "gray30"
+        # Try texture accent first, fall back to colored line
+        tex_path = _tm.get_texture_path("header_accent")
+        if tex_path:
+            try:
+                from PIL import Image
+                import customtkinter as _ctk
+                img = Image.open(tex_path)
+                photo = _ctk.CTkImage(light_image=img, dark_image=img, size=(800, 3))
+                lbl = ctk.CTkLabel(self, image=photo, text="")
+                lbl.grid(row=row, column=0, sticky="ew", padx=8, pady=1)
+                return
+            except Exception:
+                pass
+        div = ctk.CTkFrame(self, height=2, fg_color=accent)
+        div.grid(row=row, column=0, sticky="ew", padx=16, pady=1)
+
     def _build_ui(self):
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(2, weight=0)
+        self.grid_rowconfigure(4, weight=0)
 
         self._build_scene_bar()                  # row 0
         self._build_library_bar()               # row 1
-        self._build_stems_panel()               # row 2
-        self._build_controls_bar()              # row 3
-        self._build_motif_and_character_bar()   # row 4 (combined)
-        self._build_status_bar()                # row 5
-        self._build_music_section()             # row 6
+        self._accent_divider(row=2)              # divider
+        self._build_stems_panel()               # row 3
+        self._build_controls_bar()              # row 4
+        self._accent_divider(row=5)              # divider
+        self._build_motif_and_character_bar()   # row 6
+        self._build_status_bar()                # row 7
+        self._build_music_section()             # row 8
 
     def _build_scene_bar(self):
+        _tm = get_theme_manager()
         bar = ctk.CTkFrame(self, corner_radius=10)
         bar.grid(row=0, column=0, sticky="ew", padx=8, pady=(8, 3))
         bar.grid_columnconfigure(1, weight=1)
 
         ctk.CTkLabel(
             bar, text="Scene:",
-            font=ctk.CTkFont(size=12, weight="bold"),
+            font=_tm.display_font or ctk.CTkFont(size=12, weight="bold"),
+            text_color=_tm.get_color("fg_primary", None) if _tm.is_narrative_theme() else None,
         ).grid(row=0, column=0, padx=(10, 4), pady=6)
 
         self._scene_var = tk.StringVar(value="— no scenes found —")
@@ -169,18 +194,27 @@ class AdaptiveMixerView(ctk.CTkFrame):
         btn_frame = ctk.CTkFrame(bar, fg_color="transparent")
         btn_frame.grid(row=0, column=3, padx=(0, 10), pady=6)
 
-        self._play_btn = ctk.CTkButton(
-            btn_frame, text="⏵  Play", width=74, height=28,
-            fg_color=("#2e7d32", "#1b5e20"), hover_color=("#1b5e20", "#0a3a00"),
-            command=self._play,
-        )
+        _tm2 = get_theme_manager()
+        _play_icon = _tm2.get_icon("play", (16, 16))
+        _stop_icon = _tm2.get_icon("stop", (16, 16))
+
+        _play_kw = dict(text="⏵  Play", width=74, height=28,
+                        fg_color=(_tm2.get_color("success", "#2e7d32"),)*2 if _tm2.is_narrative_theme() else ("#2e7d32", "#1b5e20"),
+                        hover_color=(_tm2.get_color("accent", "#1b5e20"),)*2 if _tm2.is_narrative_theme() else ("#1b5e20", "#0a3a00"),
+                        command=self._play)
+        if _play_icon:
+            _play_kw["image"] = _play_icon
+            _play_kw["compound"] = "left"
+        self._play_btn = ctk.CTkButton(btn_frame, **_play_kw)
         self._play_btn.pack(side="left", padx=2)
 
-        self._stop_btn = ctk.CTkButton(
-            btn_frame, text="⏹  Stop", width=74, height=28,
-            fg_color=("gray35", "gray25"), hover_color=("gray25", "gray15"),
-            command=self._stop,
-        )
+        _stop_kw = dict(text="⏹  Stop", width=74, height=28,
+                        fg_color=("gray35", "gray25"), hover_color=("gray25", "gray15"),
+                        command=self._stop)
+        if _stop_icon:
+            _stop_kw["image"] = _stop_icon
+            _stop_kw["compound"] = "left"
+        self._stop_btn = ctk.CTkButton(btn_frame, **_stop_kw)
         self._stop_btn.pack(side="left", padx=2)
 
         # Timeline row (row 1 of the scene bar frame)
@@ -237,7 +271,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
 
     def _build_stems_panel(self):
         outer = ctk.CTkFrame(self, corner_radius=10)
-        outer.grid(row=2, column=0, sticky="nsew", padx=8, pady=3)
+        outer.grid(row=3, column=0, sticky="nsew", padx=8, pady=3)
         outer.grid_columnconfigure(0, weight=1)
         outer.grid_rowconfigure(1, weight=1)
 
@@ -245,13 +279,16 @@ class AdaptiveMixerView(ctk.CTkFrame):
         hdr.grid(row=0, column=0, sticky="ew", padx=10, pady=(8, 2))
         hdr.grid_columnconfigure(0, weight=1)
 
+        _tm3 = get_theme_manager()
         ctk.CTkLabel(
             hdr, text="Stems",
-            font=ctk.CTkFont(size=13, weight="bold"),
+            font=_tm3.display_font or ctk.CTkFont(size=13, weight="bold"),
+            text_color=_tm3.get_color("fg_primary", None) if _tm3.is_narrative_theme() else None,
         ).grid(row=0, column=0, sticky="w")
         ctk.CTkLabel(
             hdr, text="Ctrl+1–9 to mute/unmute",
-            font=ctk.CTkFont(size=10), text_color="gray50",
+            font=_tm3.small_font or ctk.CTkFont(size=10),
+            text_color=_tm3.get_color("fg_secondary", "gray50") if _tm3.is_narrative_theme() else "gray50",
         ).grid(row=0, column=1, sticky="e")
 
         self._stem_scroll = ctk.CTkScrollableFrame(outer, fg_color="transparent", height=180)
@@ -260,7 +297,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
 
     def _build_controls_bar(self):
         bar = ctk.CTkFrame(self, corner_radius=10)
-        bar.grid(row=3, column=0, sticky="ew", padx=8, pady=3)
+        bar.grid(row=4, column=0, sticky="ew", padx=8, pady=3)
         bar.grid_columnconfigure(2, weight=1)
         bar.grid_columnconfigure(5, weight=1)
 
@@ -313,7 +350,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
     def _build_motif_and_character_bar(self):
         """Combined Motifs + Character Stem row."""
         outer = ctk.CTkFrame(self, corner_radius=10)
-        outer.grid(row=4, column=0, sticky="ew", padx=8, pady=3)
+        outer.grid(row=6, column=0, sticky="ew", padx=8, pady=3)
         outer.grid_columnconfigure(0, weight=3)
         outer.grid_columnconfigure(1, weight=2)
 
@@ -367,7 +404,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
 
     def _build_status_bar(self):
         bar = ctk.CTkFrame(self, corner_radius=10, fg_color=("gray90", "gray17"))
-        bar.grid(row=5, column=0, sticky="ew", padx=8, pady=(3, 4))
+        bar.grid(row=7, column=0, sticky="ew", padx=8, pady=(3, 4))
         bar.grid_columnconfigure(4, weight=1)
 
         self._bpm_var = tk.StringVar(value="BPM: —")
@@ -941,11 +978,14 @@ class AdaptiveMixerView(ctk.CTkFrame):
         lbl = self._stem_vol_labels.get(stem_id)
         if lbl:
             lbl.configure(text=f"{int(value * 100):3d}%")
+        # Clear "user" lock after 500 ms so gestures/mute can resume syncing
+        self.after(500, lambda sid=stem_id: self._stem_last_source.update({sid: None}))
 
     def _toggle_mute(self, stem_id: str):
         if not self._mixer:
             return
-        self._stem_last_source[stem_id] = "user"
+        # Do NOT mark as "user" — we want the poll to sync the slider
+        # to the new volume immediately after toggle.
         self._mixer.toggle_stem(stem_id)
 
     def _on_extra_stem_slider(self, key: str, value: float):
@@ -1198,7 +1238,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
             return
 
         outer = ctk.CTkFrame(self, corner_radius=10)
-        outer.grid(row=6, column=0, sticky="nsew", padx=8, pady=(3, 8))
+        outer.grid(row=8, column=0, sticky="nsew", padx=8, pady=(3, 8))
         outer.grid_columnconfigure(0, weight=1)
         outer.grid_rowconfigure(3, weight=1)
 
