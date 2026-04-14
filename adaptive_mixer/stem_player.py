@@ -6,7 +6,6 @@ Supports looping, volume control with smooth ramping (vectorized), and mute/unmu
 """
 
 import numpy as np
-import soundfile as sf
 from pathlib import Path
 
 
@@ -20,6 +19,13 @@ class StemPlayer:
             sample_rate: Expected sample rate. Raises ValueError if file differs.
             channels: Expected number of channels (2 for stereo).
         """
+        try:
+            import soundfile as sf
+        except ImportError as exc:
+            raise ImportError(
+                "soundfile is required to load stems. Install it via the Setup view."
+            ) from exc
+
         self.file_path = Path(file_path)
         self.name = self.file_path.stem
 

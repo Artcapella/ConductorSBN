@@ -98,6 +98,7 @@ class SoundboardView(ctk.CTkFrame):
         self._listen_btn = ctk.CTkButton(
             bar, text="\U0001F3A4  Start Listening", width=170, height=36,
             font=ctk.CTkFont(size=12), command=self._toggle_listen,
+            text_color=("gray10", "gray90"),
         )
         self._listen_btn.pack(side="left", padx=8, pady=6)
 
@@ -182,6 +183,7 @@ class SoundboardView(ctk.CTkFrame):
         ctk.CTkButton(
             btns, text="\u2715", width=28, height=22,
             fg_color="#c62828", hover_color="#b71c1c",
+            text_color="#DCE4EE",
             command=lambda k=key: self._remove(k),
         ).pack(side="left", padx=2)
 

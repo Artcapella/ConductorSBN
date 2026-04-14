@@ -66,6 +66,7 @@ class EffectsView(ctk.CTkFrame):
         self._enable_btn = ctk.CTkButton(
             bar, text="🎙 Enable Voice FX", width=180, height=36,
             font=_tm.body_bold_font or ctk.CTkFont(size=13, weight="bold"),
+            text_color=("gray10", "gray90"),
             command=self._toggle_fx)
         self._enable_btn.grid(row=0, column=0, padx=10, pady=8)
 

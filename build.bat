@@ -13,7 +13,11 @@ if exist ".venv\Scripts\activate.bat" (
     echo [WARN] No .venv found – using system Python.
 )
 
-REM ── 2. Install / upgrade PyInstaller inside the venv ────────
+REM ── 2. Verify Python + reinstall numpy to ensure .pyd versions match ────
+echo [*] Python version:
+python --version
+echo [*] Reinstalling numpy to ensure .pyd files match this Python version...
+python -m pip install --quiet --force-reinstall numpy
 echo [*] Checking PyInstaller...
 python -m pip install --quiet --upgrade pyinstaller
 if errorlevel 1 (
@@ -23,12 +27,28 @@ if errorlevel 1 (
 
 REM ── 3. Clean previous build artefacts ───────────────────────
 echo [*] Cleaning previous build...
-if exist build   rmdir /s /q build
-if exist dist    rmdir /s /q dist
+REM  Use PowerShell Remove-Item -Force so that read-only / locked files
+REM  (e.g. font files held by Windows Font Cache) are forcibly released
+REM  before PyInstaller tries to overwrite them.
+if exist build (
+    powershell -NoProfile -Command "Remove-Item -Path 'build' -Recurse -Force -ErrorAction SilentlyContinue"
+)
+if exist dist (
+    powershell -NoProfile -Command "Remove-Item -Path 'dist' -Recurse -Force -ErrorAction SilentlyContinue"
+)
+REM  If PowerShell couldn't fully remove dist (rare – file still in use),
+REM  move it aside so PyInstaller gets a clean output path.
+if exist dist (
+    echo [WARN] Could not fully remove dist\, renaming to dist_old...
+    if exist dist_old (
+        powershell -NoProfile -Command "Remove-Item -Path 'dist_old' -Recurse -Force -ErrorAction SilentlyContinue"
+    )
+    rename dist dist_old
+)
 
 REM ── 4. Run PyInstaller ──────────────────────────────────────
 echo [*] Building – this may take several minutes...
-pyinstaller conductor.spec
+pyinstaller --noconfirm conductor.spec
 if errorlevel 1 (
     echo.
     echo [ERROR] Build failed. See output above for details.

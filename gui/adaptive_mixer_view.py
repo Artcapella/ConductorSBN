@@ -210,6 +210,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
 
         _stop_kw = dict(text="⏹  Stop", width=74, height=28,
                         fg_color=("gray35", "gray25"), hover_color=("gray25", "gray15"),
+                        text_color=("gray10", "gray90"),
                         command=self._stop)
         if _stop_icon:
             _stop_kw["image"] = _stop_icon
@@ -375,6 +376,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
             font=ctk.CTkFont(size=13, weight="bold"),
             fg_color=("#2e7d32", "#1b5e20"),
             hover_color=("#1b5e20", "#0a3a00"),
+            text_color="#DCE4EE",
             command=self._open_motif_picker,
         ).grid(row=0, column=2, sticky="e")
 
@@ -435,6 +437,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
         ctk.CTkButton(
             bar, text="⚠ Panic", width=80, height=26,
             fg_color="#c62828", hover_color="#b71c1c",
+            text_color="#DCE4EE",
             font=ctk.CTkFont(size=11, weight="bold"),
             command=self._panic,
         ).grid(row=0, column=5, padx=(0, 14), pady=8, sticky="e")
@@ -562,6 +565,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
                 row, text="M", width=30, height=28,
                 fg_color="gray35" if is_muted else ("#1565c0", "#0d47a1"),
                 hover_color="gray25" if is_muted else ("#0d47a1", "#01579b"),
+                text_color=("gray10", "gray90"),
                 font=ctk.CTkFont(size=11, weight="bold"),
                 command=lambda sid=stem_id: self._toggle_mute(sid),
             )
@@ -633,6 +637,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
                 row, text="M", width=30, height=28,
                 fg_color="gray35" if is_muted else ("#1565c0", "#0d47a1"),
                 hover_color="gray25" if is_muted else ("#0d47a1", "#01579b"),
+                text_color=("gray10", "gray90"),
                 font=ctk.CTkFont(size=11, weight="bold"),
                 command=lambda k=key: self._toggle_extra_mute(k),
             )
@@ -642,6 +647,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
                 row, text="−", width=28, height=28,
                 fg_color=("#c62828", "#7b1b1b"),
                 hover_color=("#b71c1c", "#5a1010"),
+                text_color="#DCE4EE",
                 font=ctk.CTkFont(size=14, weight="bold"),
                 command=lambda k=key: self._remove_extra_stem(k),
             )
@@ -765,6 +771,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
                 height=28, width=88,
                 fg_color=("#1565c0", "#0d47a1") if is_active else ("gray30", "gray22"),
                 hover_color=("#0d47a1", "#01579b") if is_active else ("gray22", "gray15"),
+                text_color=("gray10", "gray90"),
                 font=ctk.CTkFont(size=11),
                 command=lambda sd=scene_dir, sid=stem_id, k=key: self._on_motif_stem_click(sd, sid, k),
             )
@@ -906,6 +913,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
         ctk.CTkButton(
             dlg, text="Cancel", width=90, height=28,
             fg_color=("gray35", "gray25"), hover_color=("gray25", "gray15"),
+            text_color=("gray10", "gray90"),
             command=dlg.destroy,
         ).grid(row=4, column=0, padx=20, pady=(0, 16), sticky="e")
 
@@ -1472,6 +1480,7 @@ class _MusicBindKeyDialog(ctk.CTkToplevel):
                       command=self._confirm).pack(side="left", padx=8)
         ctk.CTkButton(btns, text="Unbind", width=120,
                       fg_color="#c62828", hover_color="#b71c1c",
+                      text_color="#DCE4EE",
                       command=self._unbind).pack(side="left", padx=8)
 
         self._captured = None

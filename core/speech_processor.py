@@ -1,8 +1,18 @@
-import speech_recognition as sr
 from typing import Callable
+
+try:
+    import speech_recognition as sr
+    _SR_AVAILABLE = True
+except ImportError:
+    _SR_AVAILABLE = False
 
 class SpeechHandler:
     def __init__(self, callback: Callable[[str], None]):
+        if not _SR_AVAILABLE:
+            raise ImportError(
+                "speech_recognition is not installed. "
+                "Run: pip install SpeechRecognition"
+            )
         self.recognizer = sr.Recognizer()
         self.microphone = sr.Microphone()
         self.callback = callback

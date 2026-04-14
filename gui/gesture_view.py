@@ -223,6 +223,7 @@ class GestureView(ctk.CTkFrame):
 
         self._toggle_btn = ctk.CTkButton(
             parent, text="▶  Start Detection", width=214, height=32,
+            text_color=("gray10", "gray90"),
             command=self._toggle_detection,
         )
         self._toggle_btn.pack(padx=10, pady=(0, 4))

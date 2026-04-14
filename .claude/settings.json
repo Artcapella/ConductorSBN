@@ -26,7 +26,18 @@
       "Bash(ls -la \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\\\\dist\\\\ConductorSBN\"\" | head -20 && du -sh \"c:UserscaydeDesktopConductorSBNdistConductorSBN/ \")",
       "Bash(python -c \"import core.hotkeys_config as h; print\\(h.load\\(\\)\\)\")",
       "Bash(python -c ':*)",
-      "Bash(python -m py_compile gui/widgets/textured_frame.py)"
+      "Bash(python -m py_compile gui/widgets/textured_frame.py)",
+      "Bash(.venv/Scripts/python.exe -c \"import ast, sys; [print\\(f'{f}: OK'\\) or True for f in ['gui/stems_view.py','core/model_manager.py'] if ast.parse\\(open\\(f\\).read\\(\\)\\) or True]\")",
+      "Bash(.venv/Scripts/python.exe -c ':*)",
+      "Bash(grep -E \"\\\\.\\(bat|spec|py\\)$\")",
+      "Bash(du -sh /c/Users/cayde/Desktop/ConductorSBN/build/*)",
+      "Bash(grep -v \"^api-ms\\\\|^VCRUNTIME\\\\|^MSVCP\\\\|^ucrtbase\\\\|^_\\\\|\\\\.pyd$\\\\|\\\\.dll$\")",
+      "Bash(du -sh \"c:/Users/cayde/Desktop/ConductorSBN/dist/ConductorSBN/_internal/\"*)",
+      "Bash(du -sh \"c:/Users/cayde/Desktop/ConductorSBN/dist/ConductorSBN/_internal/assets/\"*)",
+      "Bash(du -sh \"c:/Users/cayde/Desktop/ConductorSBN/assets/\"*)",
+      "Bash(du -sh \"c:/Users/cayde/Desktop/ConductorSBN/assets/music/scenes/\"*)",
+      "Bash(.venv/Scripts/python.exe -c \"import sys; mods = sorted\\(sys.stdlib_module_names\\); print\\(len\\(mods\\), 'stdlib modules'\\); print\\([m for m in mods if 'pickle' in m or m in \\('_thread','_abc','copyreg'\\)]\\)\")",
+      "Bash(explorer \"C:\\\\Users\\\\cayde\\\\ConductorSBN\\\\stems_output\")"
     ],
     "additionalDirectories": [
       "c:\\Users\\cayde\\Desktop\\ConductorSBN"

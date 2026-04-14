@@ -20,6 +20,12 @@ _vosk_d, _vosk_b, _vosk_h = collect_all("vosk")
 datas    += _vosk_d
 binaries += _vosk_b
 
+# numpy: collect all binaries explicitly so the .pyd version matches the
+# Python interpreter baked into the frozen exe (avoids cp311 vs cp313 mismatch).
+_np_d, _np_b, _np_h = collect_all("numpy")
+datas    += _np_d
+binaries += _np_b
+
 # Package assets that live inside site-packages
 datas += collect_data_files("customtkinter")
 datas += collect_data_files("mediapipe")
@@ -27,25 +33,60 @@ datas += collect_data_files("mediapipe")
 # Project data folders
 _here = os.path.abspath(SPECPATH)  # noqa: F821 – SPECPATH is injected by PyInstaller
 
-def _dir(name):
-    src = os.path.join(_here, name)
-    return (src, name) if os.path.exists(src) else None
+def _dir(src_rel, dest=None):
+    src = os.path.join(_here, src_rel)
+    return (src, dest or src_rel) if os.path.exists(src) else None
 
-for folder in ("sounds", "config", "assets", "models", "music",
-               "vosk-model-small-en-us-0.15"):
+# Bundle entire small directories
+for folder in ("config", "models"):
     entry = _dir(folder)
     if entry:
         datas.append(entry)
 
+# Bundle only the necessary subdirectories of assets/ — NOT music/scenes (user
+# stem files, 4+ GB) and NOT soundfonts/ (large .sf2 files, 142 MB).
+for sub in ("textures", "leitmotifs"):
+    entry = _dir(f"assets/{sub}", f"assets/{sub}")
+    if entry:
+        datas.append(entry)
+
+# NOTE: "sounds", "music", "vosk-model-small-en-us-0.15", "assets/music", and
+# "assets/soundfonts" are intentionally excluded from the bundle.
+# Users download assets via the in-app Setup view.
+
 # ---------------------------------------------------------------------------
 # Hidden imports that PyInstaller's static analysis tends to miss
 # ---------------------------------------------------------------------------
-hiddenimports = [
+
+# ── Entire stdlib ──────────────────────────────────────────────────────────
+# Runtime-installed packages (demucs, torch, yt_dlp, librosa …) import
+# arbitrary stdlib modules that PyInstaller's static analyser never sees
+# (they're only reachable through the runtime-installed code).  Rather than
+# playing whack-a-mole every time a new "No module named <stdlib>" surfaces,
+# we pull in the complete stdlib in one shot.
+#
+# sys.stdlib_module_names  →  frozenset of every top-level stdlib name
+# (available since Python 3.10; the venv used to build this exe is 3.10+)
+import sys as _sys
+_stdlib_hidden = sorted(_sys.stdlib_module_names) if hasattr(_sys, "stdlib_module_names") else []
+
+hiddenimports = _stdlib_hidden + [
     # audio / speech
     "vosk",
     "sounddevice",
     "sounddevice._sounddevice",
     "numpy",
+    # NumPy 2.x reorganised internals from numpy.core → numpy._core
+    "numpy._core",
+    "numpy._core._multiarray_umath",
+    "numpy._core._multiarray_tests",
+    "numpy._core.multiarray",
+    "numpy._core.umath",
+    "numpy._core._methods",
+    "numpy._core.fromnumeric",
+    "numpy._core.numeric",
+    "numpy._core.numerictypes",
+    # Keep legacy paths for NumPy <2 compatibility
     "numpy.core._methods",
     "numpy.lib.format",
     "pygame",
@@ -66,11 +107,20 @@ hiddenimports = [
     "pynput",
     "pynput.keyboard",
     "pynput.mouse",
-    # stdlib
-    "ctypes",
+    # third-party extras that static analysis misses
     "yaml",
-    "json",
-    "threading",
+    "typing_extensions",
+    "winreg",          # used by dependency_manager to find Python on Windows
+    "importlib.util",
+    "importlib.metadata",
+    # ConductorSBN new modules — must be explicit so PyInstaller bundles them
+    "core.dependency_manager",
+    "core.model_manager",
+    "core.asset_manager",
+    "gui.stems_view",
+    "gui.setup_view",
+    "core.yt_to_stems",   # bundled so `from core import yt_to_stems` works frozen
+    "core.batch_run",
 ]
 
 # ---------------------------------------------------------------------------
@@ -85,7 +135,15 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=["_pyinstaller_hook.py"],
-    excludes=["spotipy"],          # optional dep – skip if not installed
+    excludes=[
+        "spotipy",       # optional dep – skip if not installed
+        # Runtime-install packages (managed by dependency_manager) — must NOT be
+        # auto-discovered from the venv or the bundle balloons to 5+ GB.
+        "torch", "torchaudio", "torchvision",
+        "demucs", "librosa", "soundfile",
+        "yt_dlp", "static_ffmpeg",
+        "matplotlib",  # not used by ConductorSBN; pulled in transitively
+    ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,

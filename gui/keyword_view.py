@@ -151,10 +151,12 @@ class KeywordView(ctk.CTkFrame):
         actions.grid_columnconfigure(1, weight=1)
         ctk.CTkButton(
             actions, text="Save", fg_color="#2e7d32", hover_color="#1b5e20",
+            text_color="#DCE4EE",
             height=32, command=self._save,
         ).grid(row=0, column=0, sticky="ew", padx=(0, 5))
         ctk.CTkButton(
             actions, text="Delete", fg_color="#c62828", hover_color="#b71c1c",
+            text_color="#DCE4EE",
             height=32, command=self._delete,
         ).grid(row=0, column=1, sticky="ew", padx=(5, 0))
 

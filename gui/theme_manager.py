@@ -1164,6 +1164,7 @@ def open_theme_editor(
         btn_frame, text="Save & Apply",
         fg_color=("#2e7d32", "#1b5e20"),
         hover_color=("#1b5e20", "#0a3a00"),
+        text_color="#DCE4EE",
         command=_save_and_apply,
     ).grid(row=0, column=0, sticky="ew", padx=(0, 4))
 
@@ -1174,6 +1175,7 @@ def open_theme_editor(
         btn_frame, text="Cancel",
         fg_color=("gray35", "gray25"),
         hover_color=("gray25", "gray15"),
+        text_color=("gray10", "gray90"),
         command=dlg.destroy,
     ).grid(row=0, column=2, sticky="ew", padx=(4, 0))
 

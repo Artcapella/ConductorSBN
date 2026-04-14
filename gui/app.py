@@ -19,6 +19,8 @@ from gui.soundboard_view import SoundboardView
 from gui.gesture_view import GestureView
 from gui.effects_view import EffectsView
 from gui.adaptive_mixer_view import AdaptiveMixerView
+from gui.stems_view import StemsView
+from gui.setup_view import SetupView
 from gui.theme_manager import ThemeManager, open_theme_editor, set_theme_manager
 from gui.widgets.textured_frame import TexturedFrame
 
@@ -26,6 +28,8 @@ from core.music_controller import create_music_controller, MusicBindingManager
 from core.gesture_detector import GestureDetector, GestureEvent, HAS_MEDIAPIPE, StemHotkeyManager
 from core.voice_effects import VoiceEffectsProcessor
 import core.hotkeys_config as _hkcfg
+from core.asset_manager import get_missing_assets
+from core.dependency_manager import get_missing_stems_deps
 
 try:
     from adaptive_mixer import (
@@ -46,6 +50,8 @@ _VIEW_META = {
     "gestures": ("Gestures",       "1000x680"),
     "effects":  ("Voice FX",       "780x540"),
     "mixer":    ("Adaptive Mixer", "1100x720"),
+    "stems":    ("YT → Stems",     "1050x720"),
+    "setup":    ("Setup",          "1050x700"),
 }
 
 
@@ -72,7 +78,11 @@ class ConductorApp(ctk.CTk):
 
         # ── Shared subsystems (live across UI rebuilds and pop-outs) ──
         self.music_controller = create_music_controller()
-        self.music_controller.load_library("music/")
+        import os as _os
+        if _os.path.isdir("music"):
+            self.music_controller.load_library("music/")
+        else:
+            print("[App] music/ directory not found — music library empty. Use Setup to download.")
 
         self.music_bindings = MusicBindingManager()
         self.effects_processor = VoiceEffectsProcessor()
@@ -141,6 +151,7 @@ class ConductorApp(ctk.CTk):
 
         self.after(2000, self._update_gesture_status)
         self.after(500, self._poll_ptd_speech)
+        self.after(300, self._check_setup_badge)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # ── PanedWindow (resizable split) ────────────────────────────
@@ -197,7 +208,7 @@ class ConductorApp(ctk.CTk):
 
         sb = self._sidebar_frame.overlay
         sb.grid_columnconfigure(0, weight=1)
-        sb.grid_rowconfigure(6, weight=1)
+        sb.grid_rowconfigure(8, weight=1)  # spacer row after all nav items
 
         # Title
         fg1 = tm.get_color("fg_primary", "#E8D5A3")
@@ -216,6 +227,8 @@ class ConductorApp(ctk.CTk):
             (3, "\u2009 Gestures",       "gesture",    self._show_gestures,       "gestures"),
             (4, "\u2009 Voice FX",       "effects",    self._show_effects,        "effects"),
             (5, "\u2009 Adaptive Mixer", "mixer",      self._show_adaptive_mixer, "mixer"),
+            (6, "\u2009 YT → Stems",     "soundboard", self._show_stems,          "stems"),
+            (7, "\u2009 Setup",          "settings",   self._show_setup,          "setup"),
         ]
 
         self._nav_btns: dict[str, ctk.CTkButton] = {}
@@ -228,6 +241,7 @@ class ConductorApp(ctk.CTk):
             icon = tm.get_icon(icon_name, (16, 16))
             btn_kw: dict = dict(
                 height=36, anchor="w", font=body_bold, command=show_fn,
+                text_color=fg1,
             )
             if icon:
                 btn_kw["image"] = icon
@@ -250,6 +264,7 @@ class ConductorApp(ctk.CTk):
                 font=ctk.CTkFont(size=11),
                 fg_color="transparent",
                 hover_color=tm.get_color("bg_tertiary", "gray25"),
+                text_color=fg1,
                 command=lambda vid=view_id: self._toggle_popout(vid),
             )
             po_btn.grid(row=0, column=1)
@@ -260,21 +275,23 @@ class ConductorApp(ctk.CTk):
         self._gesture_btn = self._nav_btns["gestures"]
         self._effects_btn = self._nav_btns["effects"]
         self._mixer_btn   = self._nav_btns["mixer"]
+        self._stems_btn   = self._nav_btns["stems"]
+        self._setup_btn   = self._nav_btns["setup"]
 
         # ── Theme section ──────────────────────────────────────────
         bord = tm.get_color("border", "gray30")
         ctk.CTkFrame(sb, height=1, fg_color=bord).grid(
-            row=7, column=0, sticky="ew", padx=12, pady=(0, 6))
+            row=9, column=0, sticky="ew", padx=12, pady=(0, 6))
 
         small_font = tm.small_font or ctk.CTkFont(size=11)
         ctk.CTkLabel(
             sb, text="Theme:",
             font=small_font,
             text_color=tm.get_color("fg_secondary", "gray60"),
-        ).grid(row=8, column=0, padx=18, pady=(0, 2), sticky="w")
+        ).grid(row=10, column=0, padx=18, pady=(0, 2), sticky="w")
 
         theme_row = ctk.CTkFrame(sb, fg_color="transparent")
-        theme_row.grid(row=9, column=0, padx=10, pady=(0, 4), sticky="ew")
+        theme_row.grid(row=11, column=0, padx=10, pady=(0, 4), sticky="ew")
         theme_row.grid_columnconfigure(0, weight=1)
 
         self._theme_var = ctk.StringVar(value=self._theme_manager._current_name)
@@ -301,7 +318,7 @@ class ConductorApp(ctk.CTk):
         self._theme_notify_lbl = ctk.CTkLabel(
             sb, text="", font=ctk.CTkFont(size=9), text_color="orange",
         )
-        self._theme_notify_lbl.grid(row=10, column=0, padx=12, pady=(0, 12))
+        self._theme_notify_lbl.grid(row=12, column=0, padx=12, pady=(0, 12))
 
     # ── Content area ──────────────────────────────────────────────
 
@@ -327,17 +344,21 @@ class ConductorApp(ctk.CTk):
         self._gesture_view = self._create_view("gestures", self._content_frame)
         self._effects_view = self._create_view("effects",  self._content_frame)
         self._mixer_view   = self._create_view("mixer",    self._content_frame)
+        self._stems_view   = self._create_view("stems",    self._content_frame)
+        self._setup_view   = self._create_view("setup",    self._content_frame)
 
         if self._mixer_gesture_ctrl:
             self._mixer_gesture_ctrl.set_view(self._mixer_view)
 
         self._all_views = [
             self._kw_view, self._sb_view,
-            self._gesture_view, self._effects_view, self._mixer_view,
+            self._gesture_view, self._effects_view,
+            self._mixer_view, self._stems_view, self._setup_view,
         ]
         self._all_btns = [
             self._kw_btn, self._sb_btn,
-            self._gesture_btn, self._effects_btn, self._mixer_btn,
+            self._gesture_btn, self._effects_btn,
+            self._mixer_btn, self._stems_btn, self._setup_btn,
         ]
 
     # ── View factory ──────────────────────────────────────────────
@@ -379,6 +400,12 @@ class ConductorApp(ctk.CTk):
                 music_controller=self.music_controller,
                 music_bindings=self.music_bindings,
             )
+
+        elif view_id == "stems":
+            return StemsView(parent)
+
+        elif view_id == "setup":
+            return SetupView(parent)
 
         raise ValueError(f"Unknown view_id: {view_id!r}")
 
@@ -467,13 +494,15 @@ class ConductorApp(ctk.CTk):
 
     def _switch_to_next_docked(self, exclude: str = ""):
         """Switch the main window to the first docked (non-popped-out) view."""
-        order = ["kw", "sb", "gestures", "effects", "mixer"]
+        order = ["kw", "sb", "gestures", "effects", "mixer", "stems", "setup"]
         show_fns = {
             "kw":       self._show_keywords,
             "sb":       self._show_soundboard,
             "gestures": self._show_gestures,
             "effects":  self._show_effects,
             "mixer":    self._show_adaptive_mixer,
+            "stems":    self._show_stems,
+            "setup":    self._show_setup,
         }
         for vid in order:
             if vid != exclude and vid not in self._popouts:
@@ -517,6 +546,8 @@ class ConductorApp(ctk.CTk):
             "gestures": self._show_gestures,
             "effects":  self._show_effects,
             "mixer":    self._show_adaptive_mixer,
+            "stems":    self._show_stems,
+            "setup":    self._show_setup,
         }
         _view_map.get(restore_view, self._show_keywords)()
 
@@ -577,6 +608,32 @@ class ConductorApp(ctk.CTk):
 
     def _show_adaptive_mixer(self):
         self._switch_to("mixer", self._mixer_view, self._mixer_btn)
+
+    def _show_stems(self):
+        self._switch_to("stems", self._stems_view, self._stems_btn)
+
+    def _show_setup(self):
+        self._switch_to("setup", self._setup_view, self._setup_btn)
+
+    def _check_setup_badge(self):
+        """
+        On startup, badge the Setup sidebar button if anything needs attention.
+        Shows an amber ● indicator next to the label when packages or assets are missing.
+        """
+        try:
+            missing_assets = get_missing_assets()
+            missing_pkgs   = get_missing_stems_deps()
+            if missing_assets or missing_pkgs:
+                btn = self._nav_btns.get("setup")
+                if btn:
+                    try:
+                        current = btn.cget("text")
+                        if "●" not in current:
+                            btn.configure(text=current + "  ●", text_color="#ffc107")
+                    except Exception:
+                        pass
+        except Exception:
+            pass
 
     # ── Adaptive Mixer init ───────────────────────────────────────
 
@@ -803,6 +860,14 @@ class _NoOpDetector:
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 def main():
+    # Register static-ffmpeg binaries on PATH if system ffmpeg is absent.
+    # This is a no-op when system ffmpeg is present or static-ffmpeg not installed.
+    try:
+        from core.dependency_manager import ensure_static_ffmpeg
+        ensure_static_ffmpeg()
+    except Exception:
+        pass
+
     theme_manager = ThemeManager()
     theme_manager.apply(theme_manager.load_saved_theme_name())
 

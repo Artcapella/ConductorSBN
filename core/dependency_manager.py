@@ -1,0 +1,439 @@
+"""
+ConductorSBN – Dependency Manager
+
+Handles runtime detection and automatic installation of optional Python packages.
+
+Works in two contexts
+---------------------
+Normal (venv / dev):
+    sys.executable points to the real Python interpreter, so we call
+    ``pip install --upgrade <pkg>`` directly against it.
+
+Frozen (PyInstaller .exe):
+    sys.executable points to ConductorSBN.exe — it cannot run pip.
+    We locate a *system* Python interpreter instead, then install packages
+    with ``--target ~/.conductorsbn/packages/`` so they land in a
+    user-writable directory that persists across runs.
+    That directory is added to sys.path at startup (see _pyinstaller_hook.py)
+    so the packages are importable immediately after install, without a restart.
+
+If no Python interpreter can be found (user machine has no Python at all), the
+banner tells the user to install Python 3 first and provides the URL.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Callable, NamedTuple
+
+
+# ── Dependency catalogue ──────────────────────────────────────────────────────
+
+class DepSpec(NamedTuple):
+    import_name: str   # module name used in `import` / `find_spec`
+    pip_name:    str   # package name passed to `pip install`
+    description: str   # human-readable label shown in the UI
+
+
+STEMS_DEPS: list[DepSpec] = [
+    DepSpec("yt_dlp",     "yt-dlp",      "YouTube downloader"),
+    DepSpec("soundfile",  "soundfile",   "Audio file I/O"),
+    DepSpec("librosa",    "librosa",     "Audio analysis"),
+    DepSpec("demucs",     "demucs",      "Stem separation (installs PyTorch automatically)"),
+    # Note: torchaudio >= 2.9 normally requires torchcodec for saving, but
+    # torchcodec in turn requires FFmpeg shared-library DLLs (not just the CLI).
+    # We work around this by patching torchaudio.save to use soundfile instead
+    # (see _patch_torchaudio_save in yt_to_stems.py), so torchcodec is not needed.
+]
+
+FFMPEG_DEP = DepSpec("static_ffmpeg", "static-ffmpeg", "FFmpeg binaries (self-contained)")
+
+
+# ── User packages directory (frozen-mode install target) ─────────────────────
+
+def get_user_packages_dir() -> Path:
+    """
+    Return the directory used as the ``pip install --target`` destination when
+    running as a frozen exe.  Created on first use.
+
+    Location: ``~/.conductorsbn/packages/``
+    """
+    d = Path.home() / ".conductorsbn" / "packages"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def ensure_user_packages_on_path() -> None:
+    """
+    Append the user packages directory to sys.path so that packages installed
+    there are importable.  Safe to call multiple times (idempotent).
+
+    We append (not insert at 0) so that packages already bundled in the frozen
+    exe (numpy, scipy, etc.) take precedence over any copies pip may have
+    installed here using a different Python version (e.g. cp311 wheels installed
+    by the system Python while the exe embeds cp313).
+
+    """
+    pkg_dir = str(get_user_packages_dir())
+    if pkg_dir not in sys.path:
+        sys.path.append(pkg_dir)
+
+
+# ── Python interpreter discovery ──────────────────────────────────────────────
+
+def _is_store_python(path: str) -> bool:
+    """
+    Return True if *path* is a Windows Store Python stub.
+
+    Store stubs live under %LOCALAPPDATA%\Microsoft\WindowsApps\ and behave
+    unreliably when spawned as subprocesses by non-Store apps: the stub's COM
+    activation can silently load a *different* Python version's DLL (e.g. load
+    python313.dll while the path says Python 3.11), causing every C-extension
+    import to fail with "Module use of pythonXXX.dll conflicts".
+    """
+    norm = path.replace("/", "\\").lower()
+    return "windowsapps" in norm
+
+
+def find_system_python() -> str | None:
+    """
+    Locate a real (non-Windows-Store) Python 3 interpreter on the host machine.
+
+    Search order:
+      1. Saved path from a previous successful discovery
+         (~/.conductorsbn/python_exe.txt) — guarantees pip + subprocess use
+         the exact same interpreter.
+      2. ``py -X.Y`` for versions 3.13 … 3.9 via the Windows py launcher.
+      3. ``python`` / ``python3`` on PATH (Store stubs filtered out).
+      4. Windows registry (PythonCore — real installers only, Store excluded).
+      5. Well-known installation directories (C:\\PythonXX, Program Files\\...).
+
+    Returns the absolute path to python.exe, or None if nothing is found.
+    The chosen path is saved to disk so future calls return the same interpreter.
+    """
+    _saved_path_file = Path.home() / ".conductorsbn" / "python_exe.txt"
+
+    # ── 0. Return previously saved path if it still exists ───────────────────
+    if _saved_path_file.exists():
+        saved = _saved_path_file.read_text().strip()
+        if saved and os.path.isfile(saved) and not _is_store_python(saved):
+            return saved
+        # Stale / store path — delete and re-discover
+        try:
+            _saved_path_file.unlink()
+        except OSError:
+            pass
+
+    def _probe(cmd: list[str]) -> str | None:
+        """Run cmd + [-c 'print(sys.executable)'] and return the exe path."""
+        try:
+            r = subprocess.run(
+                cmd + ["-c", "import sys; print(sys.executable)"],
+                capture_output=True, text=True, timeout=8,
+            )
+            if r.returncode == 0:
+                path = r.stdout.strip()
+                if path and os.path.isfile(path) and not _is_store_python(path):
+                    return path
+        except Exception:
+            pass
+        return None
+
+    result: str | None = None
+
+    # ── 1. py launcher: try specific versions newest-first ───────────────────
+    if not result:
+        for ver in ("3.13", "3.12", "3.11", "3.10", "3.9"):
+            result = _probe(["py", f"-{ver}"])
+            if result:
+                break
+
+    # ── 2. py launcher unversioned ────────────────────────────────────────────
+    if not result:
+        result = _probe(["py", "-3"])
+
+    # ── 3. PATH — skip Store stubs ────────────────────────────────────────────
+    if not result:
+        for candidate in (["python"], ["python3"]):
+            result = _probe(candidate)
+            if result:
+                break
+
+    # ── 4. Windows registry (real installers register here; Store does not) ──
+    if not result and sys.platform == "win32":
+        try:
+            import winreg  # type: ignore
+            for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                for sub in (r"SOFTWARE\Python\PythonCore",
+                            r"SOFTWARE\WOW6432Node\Python\PythonCore"):
+                    try:
+                        with winreg.OpenKey(hive, sub) as core_key:
+                            versions: list[str] = []
+                            n = 0
+                            while True:
+                                try:
+                                    versions.append(winreg.EnumKey(core_key, n))
+                                    n += 1
+                                except OSError:
+                                    break
+                            for ver in sorted(versions, reverse=True):
+                                try:
+                                    with winreg.OpenKey(core_key, rf"{ver}\InstallPath") as ip:
+                                        exe = winreg.QueryValueEx(ip, "ExecutablePath")[0]
+                                        if os.path.isfile(exe) and not _is_store_python(exe):
+                                            result = exe
+                                            break
+                                except OSError:
+                                    pass
+                        if result:
+                            break
+                    except OSError:
+                        pass
+                if result:
+                    break
+        except ImportError:
+            pass
+
+    # ── 5. Well-known installation paths ─────────────────────────────────────
+    if not result and sys.platform == "win32":
+        for ver in ("313", "312", "311", "310", "39"):
+            for base in (
+                rf"C:\Python{ver}\python.exe",
+                rf"C:\Program Files\Python{ver}\python.exe",
+                rf"C:\Program Files (x86)\Python{ver}\python.exe",
+                os.path.expandvars(rf"%LOCALAPPDATA%\Programs\Python\Python{ver}\python.exe"),
+            ):
+                if os.path.isfile(base) and not _is_store_python(base):
+                    result = base
+                    break
+            if result:
+                break
+
+    # ── Save for future calls ─────────────────────────────────────────────────
+    if result:
+        try:
+            _saved_path_file.parent.mkdir(parents=True, exist_ok=True)
+            _saved_path_file.write_text(result)
+        except OSError:
+            pass
+
+    return result
+
+
+def _get_python_for_pip() -> tuple[str | None, bool]:
+    """
+    Return ``(python_executable, is_frozen)`` where:
+
+    * ``is_frozen`` is True when running inside a PyInstaller bundle
+    * ``python_executable`` is the interpreter to use for pip
+
+    When NOT frozen, sys.executable is a real Python interpreter and we use it
+    directly.  When frozen, sys.executable is the .exe and we must find a
+    separate system Python.
+    """
+    is_frozen = getattr(sys, "frozen", False)
+    if not is_frozen:
+        return sys.executable, False
+    return find_system_python(), True
+
+
+# ── Availability checks ───────────────────────────────────────────────────────
+
+def is_importable(import_name: str) -> bool:
+    """
+    Return True if the module is importable from the current sys.path.
+
+    This correctly detects packages installed into the user packages dir
+    (``~/.conductorsbn/packages/``) as long as ``ensure_user_packages_on_path()``
+    has been called first — which ``ensure_static_ffmpeg()`` and the
+    PyInstaller runtime hook both do.
+    """
+    return importlib.util.find_spec(import_name) is not None
+
+
+def has_system_ffmpeg() -> bool:
+    """Return True if ffmpeg is already available on the system PATH."""
+    return shutil.which("ffmpeg") is not None
+
+
+def has_ffmpeg() -> bool:
+    """Return True if ffmpeg is available via PATH or via static-ffmpeg."""
+    return has_system_ffmpeg() or is_importable("static_ffmpeg")
+
+
+def check_stems_deps() -> dict[str, bool]:
+    """Return ``{key: available}`` for every YT→Stems dependency."""
+    result: dict[str, bool] = {}
+    for dep in STEMS_DEPS:
+        result[dep.import_name] = is_importable(dep.import_name)
+    result["_ffmpeg"] = has_ffmpeg()
+    return result
+
+
+def get_missing_stems_deps() -> list[DepSpec]:
+    """Return DepSpec objects for packages that still need to be installed."""
+    missing: list[DepSpec] = []
+    for dep in STEMS_DEPS:
+        if not is_importable(dep.import_name):
+            missing.append(dep)
+    if not has_ffmpeg():
+        missing.append(FFMPEG_DEP)
+    return missing
+
+
+# ── Installer ─────────────────────────────────────────────────────────────────
+
+def install_packages(
+    pip_names: list[str],
+    done_callback: Callable[[bool], None] | None = None,
+) -> threading.Thread:
+    """
+    Install *pip_names* in a background thread.
+
+    The returned thread exposes a ``._log_queue`` (``queue.Queue[str | None]``).
+    Strings are log lines; ``None`` is the end sentinel.
+
+    Frozen exe behaviour
+    --------------------
+    Packages are installed with ``--target ~/.conductorsbn/packages/`` using
+    the system Python.  That directory is added to ``sys.path`` so packages
+    become importable in the same session without a restart.
+
+    Non-frozen behaviour
+    --------------------
+    Packages are installed into the running interpreter's site-packages with
+    ``--upgrade``, identical to the previous behaviour.
+    """
+    log_q: queue.Queue[str | None] = queue.Queue()
+
+    def _log(msg: str) -> None:
+        for line in msg.splitlines():
+            s = line.rstrip()
+            if s:
+                log_q.put(s)
+
+    def _worker() -> None:
+        success = False
+        try:
+            python, is_frozen = _get_python_for_pip()
+
+            if python is None:
+                _log(
+                    "✗ No Python interpreter found on this machine.\n\n"
+                    "  To use YT→Stems you need Python 3 installed separately:\n"
+                    "    https://www.python.org/downloads/\n\n"
+                    "  After installing Python, restart ConductorSBN and click\n"
+                    "  'Install All' again."
+                )
+                return
+
+            if is_frozen:
+                target_dir = str(get_user_packages_dir())
+                _log(f"Installing to:  {target_dir}")
+                _log(f"Using Python:   {python}\n")
+            else:
+                target_dir = None
+                _log(f"Installing via: {python}\n")
+
+            for pkg in pip_names:
+                _log(f"━━ pip install {pkg}")
+
+                if is_frozen:
+                    cmd = [
+                        python, "-m", "pip", "install",
+                        "--target", target_dir,
+                        "--upgrade",
+                        "--no-user",       # prevent pip.ini "user=true" conflicting with --target
+                        "--prefer-binary",  # prefer pre-built wheels; avoids compiler errors on bare machines
+                        pkg,
+                    ]
+                else:
+                    cmd = [python, "-m", "pip", "install", "--upgrade", pkg]
+
+                proc = subprocess.run(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                )
+                _resolver_notice_shown = False
+                for line in proc.stdout.splitlines():
+                    s = line.rstrip()
+                    if not s:
+                        continue
+                    # pip labels its version-conflict notice "ERROR:" even when the
+                    # install succeeds.  Reclassify it so users aren't alarmed.
+                    if "dependency resolver does not currently take into account" in s:
+                        if not _resolver_notice_shown:
+                            _log("  (note: minor dependency version mismatch — safe to ignore)")
+                            _resolver_notice_shown = True
+                        continue
+                    _log(f"  {s}")
+
+                if proc.returncode != 0:
+                    _log(
+                        f"\n✗ pip install {pkg!r} failed (exit {proc.returncode}).\n"
+                        "  Check your internet connection or try running as administrator."
+                    )
+                    return
+
+                _log(f"✓ {pkg} installed\n")
+
+            # Make newly installed packages importable immediately
+            if is_frozen:
+                ensure_user_packages_on_path()
+
+            # Register static-ffmpeg paths in this process if it was just installed
+            if "static-ffmpeg" in pip_names:
+                try:
+                    import importlib as _il
+                    sfm = _il.import_module("static_ffmpeg")
+                    sfm.add_paths()
+                    _log("✓ ffmpeg binary path registered for this session")
+                except Exception as exc:
+                    _log(f"  (ffmpeg path note: {exc})")
+
+            _log("\n✓  All dependencies installed — ready to go!")
+            success = True
+
+        except Exception as exc:
+            _log(f"\n✗ Unexpected install error: {exc}")
+        finally:
+            log_q.put(None)
+            if done_callback:
+                done_callback(success)
+
+    t = threading.Thread(target=_worker, daemon=True, name="dep-installer")
+    t._log_queue = log_q  # type: ignore[attr-defined]
+    t.start()
+    return t
+
+
+# ── Startup helpers ───────────────────────────────────────────────────────────
+
+def ensure_static_ffmpeg() -> None:
+    """
+    Register static-ffmpeg's bundled binary on PATH if system ffmpeg is absent.
+    Call once at application startup.  No-op if system ffmpeg is already present.
+    """
+    # Always ensure the user packages dir is on sys.path first so we can see
+    # anything installed there in a previous session.
+    ensure_user_packages_on_path()
+
+    if has_system_ffmpeg():
+        return
+    try:
+        import static_ffmpeg  # type: ignore
+        static_ffmpeg.add_paths()
+        print("[DependencyManager] static-ffmpeg paths registered.")
+    except ImportError:
+        pass  # not installed yet — the banner will prompt the user
+    except Exception as exc:
+        print(f"[DependencyManager] static-ffmpeg registration error: {exc}")

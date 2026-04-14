@@ -57,7 +57,7 @@ themes:
       border: "#4A1A1A"
       slider_track: "#2D1515"
       slider_fill: "#DC143C"
-      button_fg: "#0D0A0A"
+      button_fg: "#E0C8C8"
     corner_radius: 0
     border_width: 1
     fonts:
@@ -125,7 +125,7 @@ themes:
       border: "#3D2A6B"
       slider_track: "#201A4D"
       slider_fill: "#9B59B6"
-      button_fg: "#0D0B1A"
+      button_fg: "#D0C8F0"
     corner_radius: 8
     border_width: 2
     fonts:

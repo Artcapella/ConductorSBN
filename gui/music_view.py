@@ -295,6 +295,7 @@ class _BindKeyDialog(ctk.CTkToplevel):
                       ).pack(side="left", padx=8)
         ctk.CTkButton(btns, text="Unbind", width=120,
                       fg_color="#c62828", hover_color="#b71c1c",
+                      text_color="#DCE4EE",
                       command=self._unbind).pack(side="left", padx=8)
 
         self._captured = None
