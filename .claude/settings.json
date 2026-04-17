@@ -37,7 +37,12 @@
       "Bash(du -sh \"c:/Users/cayde/Desktop/ConductorSBN/assets/\"*)",
       "Bash(du -sh \"c:/Users/cayde/Desktop/ConductorSBN/assets/music/scenes/\"*)",
       "Bash(.venv/Scripts/python.exe -c \"import sys; mods = sorted\\(sys.stdlib_module_names\\); print\\(len\\(mods\\), 'stdlib modules'\\); print\\([m for m in mods if 'pickle' in m or m in \\('_thread','_abc','copyreg'\\)]\\)\")",
-      "Bash(explorer \"C:\\\\Users\\\\cayde\\\\ConductorSBN\\\\stems_output\")"
+      "Bash(explorer \"C:\\\\Users\\\\cayde\\\\ConductorSBN\\\\stems_output\")",
+      "Bash(grep -r \"TODO\\\\|FIXME\\\\|XXX\\\\|HACK\\\\|BUG\\\\|ISSUE\" /c/Users/cayde/Desktop/ConductorSBN/core/*.py)",
+      "Bash(xargs ls *)",
+      "Bash(ls -la \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\"/*.py)",
+      "Bash(find \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\\\\core\" -name \"*.py\" -exec basename {} \\\\;)",
+      "Bash(powershell -NoProfile -Command ' *)"
     ],
     "additionalDirectories": [
       "c:\\Users\\cayde\\Desktop\\ConductorSBN"

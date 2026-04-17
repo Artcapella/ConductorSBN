@@ -73,8 +73,11 @@ class ConductorApp(ctk.CTk):
         self._theme_manager = theme_manager or ThemeManager()
         set_theme_manager(self._theme_manager)
 
-        mixer.init()
-        mixer.set_num_channels(32)
+        try:
+            mixer.init()
+            mixer.set_num_channels(32)
+        except Exception as _e:
+            print(f"[App] pygame mixer unavailable: {_e}")
 
         # ── Shared subsystems (live across UI rebuilds and pop-outs) ──
         self.music_controller = create_music_controller()

@@ -1,3 +1,12 @@
+# Built exe output (PyInstaller one-folder bundle + bundled packages).
+# build.bat outputs to dist/ConductorSBN/ — do not extract the zip back
+# into the repo root or you'll get nested ConductorSBN/ directories.
+ConductorSBN/
+ConductorSBN.zip
+# Orphaned PyInstaller _internal/ directories (from running the exe inside
+# the repo root or from an aborted build — safe to delete)
+_internal/
+
 # Large soundfont files
 assets/soundfonts/*.sf2
 
@@ -54,3 +63,4 @@ Thumbs.db
 # Temporary files
 *.tmp
 *.temp
+.claude/worktrees/agent-a2baf724

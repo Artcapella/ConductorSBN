@@ -51,6 +51,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 
@@ -59,6 +60,7 @@ def _separate_stems_subprocess(
     cli_output_dir: str,
     model: str,
     device: str,
+    cancel_event: threading.Event | None = None,
 ) -> None:
     """
     Run demucs inside the system Python process via subprocess.
@@ -71,6 +73,8 @@ def _separate_stems_subprocess(
     native environment — no hacks required.
 
     Streams stdout line-by-line so the GUI log sees live demucs progress.
+    If *cancel_event* is set while demucs is running the subprocess is
+    terminated and a RuntimeError is raised.
     Raises RuntimeError on non-zero exit code.
     """
     from core.dependency_manager import find_system_python, get_user_packages_dir
@@ -86,19 +90,57 @@ def _separate_stems_subprocess(
     pkg_dir = str(get_user_packages_dir())
     os.makedirs(cli_output_dir, exist_ok=True)
 
-    cmd = [
-        python, "-m", "demucs",
-        "--name", model,
-        "--out", cli_output_dir,
-        "--device", device,
-        audio_path,
-    ]
+    # Build the list of directories the subprocess needs on PYTHONPATH.
+    # Priority (highest first):
+    #   1. User packages (~/.conductorsbn/packages/) — user-installed updates win
+    #   2. Bundled packages (<exe_dir>/packages/)   — works on first run, no internet
+    # Note: sys._MEIPASS is _internal/ in PyInstaller 6; packages/ sits next to
+    # the exe, so we derive the exe dir from sys.executable instead.
+    _subprocess_paths: list[str] = [pkg_dir]
+    if getattr(sys, "frozen", False):
+        _bundled = os.path.join(os.path.dirname(sys.executable), "packages")
+        if os.path.isdir(_bundled) and _bundled != pkg_dir:
+            _subprocess_paths.append(_bundled)
 
-    # Make the user packages dir visible to the subprocess so it can import
-    # demucs, torch, torchaudio, etc. that were installed there.
+    # Build an inline script that patches torchaudio.save *before* demucs runs.
+    # torchaudio >= 2.9 routes all saving through torchcodec, which requires
+    # FFmpeg shared-library DLLs that most Windows users don't have.  soundfile
+    # ships its own libsndfile, so we swap the save function to avoid the whole
+    # torchcodec/FFmpeg-DLL chain.
+    patch_and_run = (
+        "import sys\n"
+        "try:\n"
+        "    import torchaudio as _ta\n"
+        "    if not getattr(getattr(_ta, 'save', None), '__sf_patched__', False):\n"
+        "        import soundfile as _sf\n"
+        "        _ENC = {'PCM_F': 'FLOAT', 'PCM_S': {16:'PCM_16',24:'PCM_24',32:'PCM_32'}, 'PCM_U': {8:'PCM_U8'}}\n"
+        "        def _save(uri, src, sample_rate, channels_first=True, encoding='PCM_S', bits_per_sample=16):\n"
+        "            a = src.detach().cpu().float().numpy()\n"
+        "            if channels_first: a = a.T\n"
+        "            enc = _ENC.get(encoding, 'PCM_16')\n"
+        "            sub = enc.get(bits_per_sample, 'PCM_16') if isinstance(enc, dict) else enc\n"
+        "            _sf.write(str(uri), a, sample_rate, subtype=sub)\n"
+        "        _save.__sf_patched__ = True\n"
+        "        _ta.save = _save\n"
+        "        print('[torchaudio] save() patched to use soundfile', flush=True)\n"
+        "except Exception as _e:\n"
+        "    print(f'[torchaudio patch] warning: {_e}', flush=True)\n"
+        "from demucs.separate import main\n"
+        f"main({['--name', model, '--out', cli_output_dir, '--device', device, audio_path]!r})\n"
+    )
+    cmd = [python, "-c", patch_and_run]
+
+    # Make all relevant package directories visible to the subprocess.
+    # User packages take priority (prepended); bundled packages are the fallback.
     env = os.environ.copy()
     existing_pypath = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = pkg_dir + (os.pathsep + existing_pypath if existing_pypath else "")
+    new_pypath = os.pathsep.join(_subprocess_paths)
+    env["PYTHONPATH"] = new_pypath + (os.pathsep + existing_pypath if existing_pypath else "")
+
+    # Force UTF-8 I/O in the subprocess so track names with emoji or
+    # non-ASCII characters don't crash demucs on Windows (cp1252 default).
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
 
     # Strip the frozen exe's bundle directory from PATH so the system Python
     # does not accidentally load python313.dll (bundled alongside the exe)
@@ -121,11 +163,20 @@ def _separate_stems_subprocess(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",      # never crash on an unencodable char in demucs output
         env=env,
     )
     for line in proc.stdout:
+        if cancel_event is not None and cancel_event.is_set():
+            proc.terminate()
+            proc.wait()
+            raise RuntimeError("Stem separation cancelled by user.")
         print(line.rstrip())   # feeds into stems_view._QueueWriter → GUI log
     proc.wait()
+
+    if cancel_event is not None and cancel_event.is_set():
+        raise RuntimeError("Stem separation cancelled by user.")
 
     if proc.returncode != 0:
         raise RuntimeError(
@@ -312,6 +363,7 @@ def separate_stems(
     model: str = "htdemucs_ft",
     device: str = "auto",
     verbose: bool = False,
+    cancel_event: threading.Event | None = None,
 ) -> dict[str, str]:
     """
     Run Demucs stem separation on an audio file.
@@ -353,7 +405,7 @@ def separate_stems(
             device = "cpu"   # safe default; subprocess demucs will use GPU if available
         print(f"Device: {device}")
         print("Running Demucs via system Python (subprocess)...")
-        _separate_stems_subprocess(audio_path, cli_output_dir, model, device)
+        _separate_stems_subprocess(audio_path, cli_output_dir, model, device, cancel_event)
 
     else:
         # ── Dev mode: import torch/demucs in-process as normal ───────────────
@@ -410,11 +462,19 @@ def separate_stems(
     # Demucs CLI outputs to: {out_dir}/{model_name}/{track_name}/{stem}.wav
     stems_dir = Path(cli_output_dir) / model / track_name
     if not stems_dir.exists():
-        # Some models use different naming — search for the track name
+        # Fallback 1: search by track name (handles sanitized/canonical model dirs)
         for candidate in Path(cli_output_dir).rglob("*.wav"):
             if candidate.parent.name == track_name or track_name in str(candidate):
                 stems_dir = candidate.parent
                 break
+
+    if not stems_dir.exists():
+        # Fallback 2: find any leaf directory that contains .wav files — demucs
+        # always writes stems into the deepest level of its output tree
+        all_wavs = list(Path(cli_output_dir).rglob("*.wav"))
+        if all_wavs:
+            # All stems land in the same directory; use the first one's parent
+            stems_dir = all_wavs[0].parent
 
     if not stems_dir.exists():
         raise FileNotFoundError(
@@ -467,7 +527,7 @@ def normalize_stems(stem_paths: dict[str, str], target_sr: int = 44100):
             print(f"  {stem_name}: resampling {sr} → {target_sr} Hz")
             temp_path = path + ".tmp.wav"
             sf.write(temp_path, data, sr, subtype="FLOAT")
-            subprocess.run(
+            result = subprocess.run(
                 [
                     "ffmpeg", "-y", "-i", temp_path,
                     "-ar", str(target_sr),
@@ -477,6 +537,12 @@ def normalize_stems(stem_paths: dict[str, str], target_sr: int = 44100):
                 capture_output=True,
             )
             os.remove(temp_path)
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"ffmpeg resampling failed for '{stem_name}' "
+                    f"({sr} → {target_sr} Hz):\n"
+                    + result.stderr.decode(errors="replace")
+                )
             changed = True
         elif changed:
             sf.write(path, data, sr, subtype="FLOAT")
@@ -737,6 +803,7 @@ def separate_with_auto_model(
     device: str = "auto",
     guitar_piano_threshold: float = 0.3,
     verbose: bool = False,
+    cancel_event: threading.Event | None = None,
 ) -> tuple[dict[str, str], str]:
     """
     Two-pass model selection: run htdemucs first, analyze the "other" stem,
@@ -766,6 +833,7 @@ def separate_with_auto_model(
         model="htdemucs_ft",
         device=device,
         verbose=verbose,
+        cancel_event=cancel_event,
     )
 
     # Analyze the "other" stem
@@ -810,6 +878,7 @@ def separate_with_auto_model(
         model="htdemucs_6s",
         device=device,
         verbose=verbose,
+        cancel_event=cancel_event,
     )
 
     return stem_paths_6, "htdemucs_6s"

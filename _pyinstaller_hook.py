@@ -7,45 +7,77 @@ Responsibilities
    (sounds/, config/, vosk-model-*/, ...) resolve correctly.
 2. Pre-register DLL directories so packages that call os.add_dll_directory
    in their __init__ (e.g. vosk) can load their native libraries.
-3. Add ``~/.conductorsbn/packages/`` to sys.path so any packages that the
-   user previously installed through the YT→Stems dependency banner are
-   importable immediately — without requiring a restart after install.
+3. Add the bundled ``packages/`` directory (next to the exe, populated by
+   build.bat) to sys.path so that yt-dlp, demucs, torch, librosa, soundfile,
+   etc. are importable on first run — without any internet access or Install All.
+4. Add ``~/.conductorsbn/packages/`` to sys.path so user-installed updates
+   (via the in-app dep banner) take precedence over the bundled copies.
+
+Layout note (PyInstaller 6 one-folder mode)
+-------------------------------------------
+PyInstaller 6 places its collected internals in a separate ``_internal/``
+subdirectory, so ``sys._MEIPASS`` points to ``<exe_dir>/_internal/``, NOT
+to the exe directory itself.  The build script installs the runtime packages
+alongside the exe (``<exe_dir>/packages/``), so we must use
+``os.path.dirname(sys.executable)`` — not ``sys._MEIPASS`` — to find them.
 """
 import os
 import sys
 from pathlib import Path
 
 if getattr(sys, "frozen", False):
-    base = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    # _internal/ subdir (PyInstaller 6+) — home of bundled .pyd/.dll files
+    # and the data files declared in conductor.spec.
+    internal_dir = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+
+    # Directory that contains ConductorSBN.exe.  In PyInstaller 6+ this is the
+    # parent of _internal/.  The build script installs packages/ here.
+    exe_dir = os.path.dirname(sys.executable)
 
     # ── 1. Working directory ──────────────────────────────────────────────
-    # Set CWD so all project-relative paths (sounds/, config/, assets/, ...)
-    # resolve to the bundle root rather than wherever the exe was launched from.
-    os.chdir(base)
+    # Point CWD at _internal/ so relative paths to data files bundled by
+    # PyInstaller (config/, models/, assets/textures, etc.) resolve correctly.
+    os.chdir(internal_dir)
 
     # ── 2. DLL directories ────────────────────────────────────────────────
     if hasattr(os, "add_dll_directory"):
-        # Bundle root — catches any DLLs collected at the top level
-        os.add_dll_directory(base)
+        # _internal/ — DLLs/pyds collected by PyInstaller live here
+        os.add_dll_directory(internal_dir)
 
-        # vosk ships libvosk.dll inside the vosk/ subfolder
-        vosk_dir = os.path.join(base, "vosk")
+        # exe_dir — some DLLs land next to the exe rather than in _internal/
+        if exe_dir != internal_dir:
+            os.add_dll_directory(exe_dir)
+
+        # vosk ships libvosk.dll inside the vosk/ subfolder of _internal/
+        vosk_dir = os.path.join(internal_dir, "vosk")
         if os.path.isdir(vosk_dir):
             os.add_dll_directory(vosk_dir)
 
-    # ── 3. User packages directory ────────────────────────────────────────
-    # Packages installed at runtime by the dep-banner go here so they survive
-    # app restarts.
+    # ── 3. Bundled packages directory ────────────────────────────────────────
+    # build.bat runs `pip install --target dist/ConductorSBN/packages/ ...`
+    # AFTER PyInstaller completes, so the packages/ folder lands next to the
+    # exe (exe_dir/packages/), NOT inside _internal/.
     #
-    # IMPORTANT: append to the END of sys.path, not insert(0, ...).
-    # The PyInstaller bundle already contains numpy, scipy, sounddevice, etc.
-    # compiled for the *exact* Python version frozen into the exe.  If the user's
-    # machine has a different Python (e.g. 3.11) and pip installed cp311 wheels
-    # into this directory as demucs/librosa dependencies, inserting at index 0
-    # would shadow the bundled cp313 extensions with incompatible cp311 .pyd
-    # files — causing "No module named numpy._core._multiarray_umath".
-    # By appending, bundled packages always win; runtime-only packages (torch,
-    # demucs, yt_dlp, etc. — all excluded from the bundle) are still found here.
+    # Appended (not prepended) so PyInstaller-frozen packages (numpy, scipy,
+    # etc. baked into _internal/) still take precedence over any copies that
+    # pip may have installed here using a different Python version.
+    # User packages (section 4) are appended after this, allowing the user to
+    # override individual packages with newer versions via "Install All".
+    bundled_pkg_dir = os.path.join(exe_dir, "packages")
+    if os.path.isdir(bundled_pkg_dir):
+        if bundled_pkg_dir not in sys.path:
+            sys.path.append(bundled_pkg_dir)
+        if hasattr(os, "add_dll_directory"):
+            os.add_dll_directory(bundled_pkg_dir)
+            # torch stores its native DLLs in torch/lib/
+            _torch_lib = os.path.join(bundled_pkg_dir, "torch", "lib")
+            if os.path.isdir(_torch_lib):
+                os.add_dll_directory(_torch_lib)
+
+    # ── 4. User packages directory ────────────────────────────────────────
+    # Packages installed at runtime by the dep-banner go here so they survive
+    # app restarts.  Appended after the bundled dir so user-installed updates
+    # take precedence over the bundled copies.
     user_pkg_dir = str(Path.home() / ".conductorsbn" / "packages")
     if os.path.isdir(user_pkg_dir):
         if user_pkg_dir not in sys.path:

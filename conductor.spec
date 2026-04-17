@@ -126,6 +126,12 @@ hiddenimports = _stdlib_hidden + [
 # ---------------------------------------------------------------------------
 # Analysis
 # ---------------------------------------------------------------------------
+# Tell gui_main.py not to launch the GUI if PyInstaller executes it as
+# __main__ during module collection. The env var is inherited by any
+# subprocess PyInstaller spawns, so the guard in gui_main.py fires reliably.
+import os as _os
+_os.environ["_CONDUCTORSBN_ANALYSIS"] = "1"
+
 a = Analysis(
     ["gui_main.py"],
     pathex=[_here],

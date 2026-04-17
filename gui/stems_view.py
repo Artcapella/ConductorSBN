@@ -955,6 +955,7 @@ class StemsView(ctk.CTkFrame):
                     device=device,
                     guitar_piano_threshold=gp_thresh,
                     verbose=verbose,
+                    cancel_event=self._cancel_event,
                 )
             else:
                 stem_paths = _yts.separate_stems(
@@ -963,6 +964,7 @@ class StemsView(ctk.CTkFrame):
                     model=model,
                     device=device,
                     verbose=verbose,
+                    cancel_event=self._cancel_event,
                 )
 
             if self._cancel_event.is_set():
