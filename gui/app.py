@@ -8,6 +8,7 @@ Sidebar navigation with:
   • Live theme switching (full UI rebuild, fonts/textures/icons update instantly)
 """
 
+import sys
 import tkinter as tk
 from tkinter import ttk
 
@@ -30,6 +31,7 @@ from core.voice_effects import VoiceEffectsProcessor
 import core.hotkeys_config as _hkcfg
 from core.asset_manager import get_missing_assets
 from core.dependency_manager import get_missing_stems_deps
+from core.startup_checks import run_all_checks, has_critical, has_any_problem
 
 try:
     from adaptive_mixer import (
@@ -862,6 +864,27 @@ class _NoOpDetector:
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 
+def _show_startup_dialog(results) -> bool:
+    """Show startup check results dialog. Returns False if user cancelled (quit)."""
+    lines = []
+    for r in results:
+        icon = {"OK": "\u2713", "WARNING": "\u26a0", "CRITICAL": "\u2717"}[r.severity.name]
+        lines.append(f"{icon}  {r.name}: {r.message}")
+        if r.detail:
+            for dl in r.detail.splitlines():
+                lines.append(f"       {dl}")
+    body    = "\n".join(lines)
+    is_crit = has_critical(results)
+    title   = "ConductorSBN \u2014 Setup Issue Detected" if is_crit else "ConductorSBN \u2014 Startup Warning"
+    header  = "Critical issues were found:\n\n" if is_crit else "Minor issues were found:\n\n"
+    _root   = tk.Tk()
+    _root.withdraw()
+    _root.attributes("-topmost", True)
+    ok = tk.messagebox.askokcancel(title, header + body, parent=_root)
+    _root.destroy()
+    return bool(ok)
+
+
 def main():
     # Register static-ffmpeg binaries on PATH if system ffmpeg is absent.
     # This is a no-op when system ffmpeg is present or static-ffmpeg not installed.
@@ -870,6 +893,21 @@ def main():
         ensure_static_ffmpeg()
     except Exception:
         pass
+
+    # Startup health checks — frozen exe only; skip in dev for fast iteration.
+    # Torch probe result is cached (24h TTL) so it doesn't block every launch.
+    if getattr(sys, "frozen", False):
+        try:
+            results = run_all_checks()
+            if has_any_problem(results):
+                if not _show_startup_dialog(results):
+                    return  # user cancelled / closed dialog
+        except Exception as _exc:
+            try:
+                from core.app_logger import get_logger
+                get_logger().warning("Startup check failed (non-fatal): %s", _exc)
+            except Exception:
+                pass
 
     theme_manager = ThemeManager()
     theme_manager.apply(theme_manager.load_saved_theme_name())

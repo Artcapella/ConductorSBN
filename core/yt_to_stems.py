@@ -77,30 +77,22 @@ def _separate_stems_subprocess(
     terminated and a RuntimeError is raised.
     Raises RuntimeError on non-zero exit code.
     """
-    from core.dependency_manager import find_system_python, get_user_packages_dir
+    from core.python_env import get_bundled_python
 
-    python = find_system_python()
+    python = get_bundled_python()
+    if python is None:
+        # Bundled env missing — try a system Python as last resort
+        from core.dependency_manager import find_system_python
+        python = find_system_python()
     if python is None:
         raise RuntimeError(
-            "No system Python interpreter found on this machine.\n\n"
-            "  Install Python 3 from https://www.python.org/downloads/\n"
-            "  then restart ConductorSBN and click 'Install All' again."
+            "No Python interpreter found.\n\n"
+            "The bundled Python environment (python_env/) is missing and no system\n"
+            "Python is installed on this machine.\n"
+            "Re-install ConductorSBN or install Python 3 from https://www.python.org/"
         )
 
-    pkg_dir = str(get_user_packages_dir())
     os.makedirs(cli_output_dir, exist_ok=True)
-
-    # Build the list of directories the subprocess needs on PYTHONPATH.
-    # Priority (highest first):
-    #   1. User packages (~/.conductorsbn/packages/) — user-installed updates win
-    #   2. Bundled packages (<exe_dir>/packages/)   — works on first run, no internet
-    # Note: sys._MEIPASS is _internal/ in PyInstaller 6; packages/ sits next to
-    # the exe, so we derive the exe dir from sys.executable instead.
-    _subprocess_paths: list[str] = [pkg_dir]
-    if getattr(sys, "frozen", False):
-        _bundled = os.path.join(os.path.dirname(sys.executable), "packages")
-        if os.path.isdir(_bundled) and _bundled != pkg_dir:
-            _subprocess_paths.append(_bundled)
 
     # Build an inline script that patches torchaudio.save *before* demucs runs.
     # torchaudio >= 2.9 routes all saving through torchcodec, which requires
@@ -130,12 +122,19 @@ def _separate_stems_subprocess(
     )
     cmd = [python, "-c", patch_and_run]
 
-    # Make all relevant package directories visible to the subprocess.
-    # User packages take priority (prepended); bundled packages are the fallback.
+    # Clear PYTHONPATH/PYTHONHOME so the bundled Python uses only its own
+    # site-packages and is not confused by the frozen exe's environment.
     env = os.environ.copy()
-    existing_pypath = env.get("PYTHONPATH", "")
-    new_pypath = os.pathsep.join(_subprocess_paths)
-    env["PYTHONPATH"] = new_pypath + (os.pathsep + existing_pypath if existing_pypath else "")
+    env["PYTHONPATH"] = ""
+    env["PYTHONHOME"] = ""
+
+    # Prevent Python from adding %APPDATA%\Python\Python311\site-packages to
+    # sys.path. On the dev machine that directory may contain packages (e.g.
+    # typing_extensions) that mask missing ones in python_env — making the env
+    # appear complete when it isn't. On a clean target machine the directory
+    # won't exist, so imports fail. Setting this flag makes python_env fully
+    # self-contained and behave identically on every machine.
+    env["PYTHONNOUSERSITE"] = "1"
 
     # Force UTF-8 I/O in the subprocess so track names with emoji or
     # non-ASCII characters don't crash demucs on Windows (cp1252 default).
@@ -156,7 +155,21 @@ def _separate_stems_subprocess(
         )
         env["PATH"] = clean_path
 
-    print(f"System Python: {python}")
+    # PyInstaller's bootloader calls SetDllDirectoryW() to insert its own
+    # directories into the DLL search path. Child processes inherit that
+    # modification, which can cause DLL conflicts when the bundled Python
+    # tries to load its own MSVCP140.dll / torch DLLs. Resetting to None
+    # restores the default Windows DLL search order for the child process.
+    # The frozen exe's own DLLs are already loaded at this point, so this
+    # does not affect the current process.
+    if getattr(sys, "frozen", False) and sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetDllDirectoryW(None)
+        except Exception:
+            pass
+
+    print(f"Bundled Python: {python}")
     proc = subprocess.Popen(
         cmd,
         cwd=str(Path.home()),  # neutral CWD — keeps frozen bundle dir out of DLL search

@@ -171,8 +171,8 @@ exe = EXE(  # noqa: F821
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    console=False,           # no console window (GUI app)
-    icon=None,               # set to e.g. "assets/icon.ico" if you have one
+    console=False,
+    icon="assets/icon.ico" if os.path.exists("assets/icon.ico") else None,
 )
 
 # ---------------------------------------------------------------------------

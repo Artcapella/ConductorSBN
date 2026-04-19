@@ -42,7 +42,17 @@
       "Bash(xargs ls *)",
       "Bash(ls -la \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\"/*.py)",
       "Bash(find \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\\\\core\" -name \"*.py\" -exec basename {} \\\\;)",
-      "Bash(powershell -NoProfile -Command ' *)"
+      "Bash(powershell -NoProfile -Command ' *)",
+      "Read(//c/Program Files \\(x86\\)/Inno Setup 6/**)",
+      "Bash(\"D:\\\\ConductorSBN\\\\python_env\\\\python.exe\" -m pip install \"numpy<2.0\")",
+      "Bash(\"D:\\\\ConductorSBN\\\\python_env\\\\python.exe\" -m pip show typing_extensions)",
+      "Bash(\"D:\\\\ConductorSBN\\\\python_env\\\\python.exe\" -m pip show torch)",
+      "Bash(set PYTHONNOUSERSITE=1)",
+      "Bash(\"D:\\\\ConductorSBN\\\\python_env\\\\python.exe\" -m pip install --ignore-installed typing_extensions)",
+      "Bash(\"D:\\\\ConductorSBN\\\\python_env\\\\python.exe\" -c \"from typing_extensions import TypeAlias; import torch; print\\('torch', torch.__version__\\); print\\('OK'\\)\")",
+      "Bash(python -m pytest tests/ --collect-only)",
+      "Bash(python -m pytest tests/ -v --tb=short)",
+      "Bash(python -m pytest tests/ -v)"
     ],
     "additionalDirectories": [
       "c:\\Users\\cayde\\Desktop\\ConductorSBN"

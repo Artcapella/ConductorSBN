@@ -4,6 +4,7 @@ ConductorSBN build script.
 Run via:    build.bat
 Or directly: python build.py
 """
+import argparse
 import os
 import sys
 import shutil
@@ -58,18 +59,46 @@ def ensure_build_deps() -> None:
     pip("install", "--quiet", "--force-reinstall", "numpy")
 
 
+def _force_rmtree(path: Path) -> None:
+    """Remove a directory tree, forcing read-only files writable first (Windows)."""
+    import stat
+
+    def _on_error(func, fpath, _exc):
+        try:
+            os.chmod(fpath, stat.S_IWRITE)
+            func(fpath)
+        except Exception:
+            pass
+
+    shutil.rmtree(str(path), onerror=_on_error)
+
+    # If the directory still exists (locked DLLs, etc.), use rd /s /q as a
+    # nuclear fallback — the Windows shell can remove files that Python can't.
+    if path.exists() and sys.platform == "win32":
+        subprocess.run(["cmd", "/c", "rd", "/s", "/q", str(path)], check=False)
+    if path.exists():
+        raise RuntimeError(
+            f"Could not remove {path}\n"
+            "  Close ConductorSBN.exe (or any process using its DLLs) and retry."
+        )
+
+
 def clean() -> None:
     header("Cleaning previous build")
     for name in ("build", "dist", "_internal", "ConductorSBN"):
         p = ROOT / name
         if p.is_dir():
-            shutil.rmtree(p, ignore_errors=True)
+            _force_rmtree(p)
             print(f"  Removed {name}/")
     for name in ("ConductorSBN.zip",):
         p = ROOT / name
         if p.exists():
             p.unlink()
             print(f"  Removed {name}")
+    installer_out = ROOT / "installer" / "Output"
+    if installer_out.is_dir():
+        _force_rmtree(installer_out)
+        print("  Removed installer/Output/")
 
 
 def build_exe() -> None:
@@ -83,23 +112,22 @@ def build_exe() -> None:
     print(f"\n  Built: dist/ConductorSBN/ConductorSBN.exe")
 
 
-def bundle_packages() -> None:
-    header("Bundling runtime packages")
-    pkg = ROOT / "dist" / "ConductorSBN" / "packages"
-    print("  Packages: yt-dlp  soundfile  librosa  demucs  static-ffmpeg")
-    print("  NOTE: demucs pulls torch (~2 GB) - first build is slow.")
-    print("        Subsequent builds reuse pip's wheel cache.\n")
-    pip(
-        "install",
-        "--target", str(pkg),
-        "--prefer-binary",
-        "yt-dlp",
-        "soundfile",
-        "librosa",
-        "demucs",
-        "static-ffmpeg",
-    )
-    print(f"\n  Installed to: dist/ConductorSBN/packages/")
+def copy_python_env() -> None:
+    header("Copying bundled Python environment")
+    env_src = ROOT / "python_env"
+    env_dst = ROOT / "dist" / "ConductorSBN" / "python_env"
+
+    if not env_src.exists():
+        print(f"\n[ERROR] python_env/ not found at {env_src}")
+        print("  Run   python setup_python_env.py   first to build the portable Python env.")
+        sys.exit(1)
+
+    if env_dst.exists():
+        shutil.rmtree(env_dst)
+    print(f"  Copying python_env/ → dist/ConductorSBN/python_env/  (may take a moment ...)")
+    shutil.copytree(str(env_src), str(env_dst))
+    total_bytes = sum(f.stat().st_size for f in env_dst.rglob("*") if f.is_file())
+    print(f"  Copied  ({total_bytes / 1e9:.1f} GB)")
 
 
 def compress() -> None:
@@ -111,11 +139,30 @@ def compress() -> None:
     print(f"  ConductorSBN.zip  ({size_gb:.2f} GB)")
 
 
+def compile_installer(dev: bool = False) -> None:
+    header("Compiling Inno Setup installer")
+    try:
+        sys.path.insert(0, str(ROOT))
+        from installer.build_installer import compile_installer as _compile
+        _compile(dev=dev)
+    except ImportError:
+        print("  [SKIP] installer/build_installer.py not found")
+
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="ConductorSBN build script")
+    parser.add_argument("--no-installer", action="store_true",
+                        help="Skip Inno Setup compilation (produce zip only)")
+    parser.add_argument("--no-zip",       action="store_true",
+                        help="Skip zip archive creation")
+    parser.add_argument("--dev",          action="store_true",
+                        help="Relaxed checks — skip vc_redist requirement for installer")
+    args = parser.parse_args()
+
     header("ConductorSBN - Build")
     print(f"  Python:   {sys.executable}")
     print(f"  Version:  {sys.version.split()[0]}")
@@ -124,13 +171,21 @@ def main() -> None:
     ensure_build_deps()
     clean()
     build_exe()
-    bundle_packages()
-    compress()
+    copy_python_env()
+
+    if not args.no_zip:
+        compress()
+
+    if not args.no_installer:
+        compile_installer(dev=args.dev)
+    else:
+        print("\n  [--no-installer] Skipping Inno Setup compilation.")
 
     header("Build complete")
-    print(f"  Archive:  ConductorSBN.zip")
-    print("  Copy ConductorSBN.zip to the target machine.")
-    print("  On target: extract the zip and run ConductorSBN.exe")
+    if not args.no_zip:
+        print(f"  Archive:   ConductorSBN.zip")
+    if not args.no_installer:
+        print(f"  Installer: installer/Output/ConductorSBN_Setup.exe")
     print()
 
 

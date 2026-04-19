@@ -64,9 +64,19 @@ class LocalMusicController(MusicController):
     """Plays music from a local folder using pygame.mixer.music."""
 
     def __init__(self):
+        import pygame
         from pygame import mixer as _mixer
         if not _mixer.get_init():
-            _mixer.init()
+            for driver in (None, 'directsound', 'dummy'):
+                try:
+                    if driver:
+                        os.environ['SDL_AUDIODRIVER'] = driver
+                    _mixer.init()
+                    break
+                except pygame.error:
+                    continue
+            if not _mixer.get_init():
+                raise RuntimeError("No working audio backend found — check sound devices")
         self._mixer_music = _mixer.music
 
         self._volume = 0.7

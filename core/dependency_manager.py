@@ -243,13 +243,17 @@ def _get_python_for_pip() -> tuple[str | None, bool]:
     * ``python_executable`` is the interpreter to use for pip
 
     When NOT frozen, sys.executable is a real Python interpreter and we use it
-    directly.  When frozen, sys.executable is the .exe and we must find a
-    separate system Python.
+    directly.  When frozen, we prefer the bundled portable Python (python_env/)
+    and fall back to find_system_python() if the bundled env is absent.
     """
     is_frozen = getattr(sys, "frozen", False)
     if not is_frozen:
         return sys.executable, False
-    return find_system_python(), True
+    from core.python_env import get_bundled_python
+    python = get_bundled_python()
+    if python is None:
+        python = find_system_python()
+    return python, True
 
 
 # ── Availability checks ───────────────────────────────────────────────────────

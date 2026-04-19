@@ -87,3 +87,16 @@ if getattr(sys, "frozen", False):
         # their DLLs correctly on Windows.
         if hasattr(os, "add_dll_directory"):
             os.add_dll_directory(user_pkg_dir)
+
+    # ── 5. python_env DLL directories ────────────────────────────────────
+    # Register torch's native DLLs from the bundled Python env so that any
+    # future in-process torch import can find them. (Demucs runs out-of-process
+    # via python_env/python.exe, but this is a belt-and-suspenders safety net.)
+    python_env_dir = os.path.join(exe_dir, "python_env")
+    if os.path.isdir(python_env_dir) and hasattr(os, "add_dll_directory"):
+        os.add_dll_directory(python_env_dir)
+        _torch_env_lib = os.path.join(
+            python_env_dir, "Lib", "site-packages", "torch", "lib"
+        )
+        if os.path.isdir(_torch_env_lib):
+            os.add_dll_directory(_torch_env_lib)
