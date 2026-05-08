@@ -46,11 +46,11 @@ def compile_installer(dev: bool = False) -> None:
     iscc = find_iscc()
     if iscc is None:
         print(
-            "\n[WARNING] Inno Setup 6 not found — skipping installer compilation.\n"
+            "\n[ERROR] Inno Setup 6 not found.\n"
             "  Install it from: https://jrsoftware.org/isdl.php\n"
             "  Then re-run:     python build.py"
         )
-        return
+        sys.exit(1)
 
     print(f"  ISCC:  {iscc}")
     print(f"  ISS:   {ISS_FILE}")

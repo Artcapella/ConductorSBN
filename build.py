@@ -114,12 +114,7 @@ def build_exe() -> None:
 
 def fetch_ffmpeg() -> None:
     header("Fetching bundled FFmpeg binaries")
-    fetch_script = ROOT / "installer" / "fetch_ffmpeg.py"
-    if not fetch_script.exists():
-        print("  [SKIP] installer/fetch_ffmpeg.py not found — ffmpeg will not be bundled.")
-        print("         yt-dlp will fall back to system PATH / static-ffmpeg at runtime.")
-        return
-    run([sys.executable, str(fetch_script)])
+    run([sys.executable, str(ROOT / "installer" / "fetch_ffmpeg.py")])
 
 
 def copy_python_env() -> None:
@@ -151,12 +146,9 @@ def compress() -> None:
 
 def compile_installer(dev: bool = False) -> None:
     header("Compiling Inno Setup installer")
-    try:
-        sys.path.insert(0, str(ROOT))
-        from installer.build_installer import compile_installer as _compile
-        _compile(dev=dev)
-    except ImportError:
-        print("  [SKIP] installer/build_installer.py not found")
+    sys.path.insert(0, str(ROOT))
+    from installer.build_installer import compile_installer as _compile
+    _compile(dev=dev)
 
 
 # ---------------------------------------------------------------------------
