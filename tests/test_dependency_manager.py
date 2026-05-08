@@ -26,6 +26,7 @@ from core.dependency_manager import (
     ensure_torchaudio_patch,
     ensure_user_packages_on_path,
     find_system_python,
+    get_bundled_ffmpeg,
     get_missing_stems_deps,
     get_user_packages_dir,
     has_ffmpeg,
@@ -65,53 +66,123 @@ class TestHasSystemFfmpeg:
         assert has_system_ffmpeg() is False
 
 
+class TestGetBundledFfmpeg:
+    def test_returns_paths_when_both_binaries_exist(self, frozen_exe_env):
+        ffmpeg_dir = frozen_exe_env / "ffmpeg"
+        ffmpeg_dir.mkdir()
+        (ffmpeg_dir / "ffmpeg.exe").touch()
+        (ffmpeg_dir / "ffprobe.exe").touch()
+
+        result = get_bundled_ffmpeg()
+        assert result is not None
+        ffmpeg_path, ffprobe_path = result
+        assert ffmpeg_path.name == "ffmpeg.exe"
+        assert ffprobe_path.name == "ffprobe.exe"
+
+    def test_returns_none_when_ffmpeg_dir_absent(self, frozen_exe_env):
+        result = get_bundled_ffmpeg()
+        assert result is None
+
+    def test_returns_none_when_ffprobe_missing(self, frozen_exe_env):
+        ffmpeg_dir = frozen_exe_env / "ffmpeg"
+        ffmpeg_dir.mkdir()
+        (ffmpeg_dir / "ffmpeg.exe").touch()
+        # ffprobe.exe intentionally absent
+
+        result = get_bundled_ffmpeg()
+        assert result is None
+
+    def test_returns_none_when_ffmpeg_missing(self, frozen_exe_env):
+        ffmpeg_dir = frozen_exe_env / "ffmpeg"
+        ffmpeg_dir.mkdir()
+        (ffmpeg_dir / "ffprobe.exe").touch()
+        # ffmpeg.exe intentionally absent
+
+        result = get_bundled_ffmpeg()
+        assert result is None
+
+    def test_paths_point_into_ffmpeg_subdir(self, frozen_exe_env):
+        ffmpeg_dir = frozen_exe_env / "ffmpeg"
+        ffmpeg_dir.mkdir()
+        (ffmpeg_dir / "ffmpeg.exe").touch()
+        (ffmpeg_dir / "ffprobe.exe").touch()
+
+        ffmpeg_path, ffprobe_path = get_bundled_ffmpeg()
+        assert ffmpeg_path.parent == ffmpeg_dir
+        assert ffprobe_path.parent == ffmpeg_dir
+
+
 class TestHasFfmpeg:
     def test_true_when_system_ffmpeg_present(self, monkeypatch):
         monkeypatch.setattr(
             "core.dependency_manager.has_system_ffmpeg", lambda: True
         )
+        monkeypatch.setattr(
+            "core.dependency_manager.get_bundled_ffmpeg", lambda: None
+        )
         assert has_ffmpeg() is True
 
-    def test_true_when_static_ffmpeg_importable(self, monkeypatch):
-        monkeypatch.setattr(
-            "core.dependency_manager.has_system_ffmpeg", lambda: False
+    def test_true_when_static_ffmpeg_binary_executable(self, monkeypatch, tmp_path):
+        """static-ffmpeg fallback: importable AND binary actually runs."""
+        monkeypatch.setattr("core.dependency_manager.get_bundled_ffmpeg", lambda: None)
+        monkeypatch.setattr("core.dependency_manager.has_system_ffmpeg", lambda: False)
+
+        fake_ffmpeg = tmp_path / "ffmpeg.exe"
+        fake_ffmpeg.touch()
+
+        fake_run = MagicMock()
+        fake_run.get_platform_executables_or_raise.return_value = (
+            str(fake_ffmpeg), str(tmp_path / "ffprobe.exe")
         )
-        monkeypatch.setattr(
-            "core.dependency_manager.is_importable",
-            lambda name: name == "static_ffmpeg",
-        )
-        assert has_ffmpeg() is True
+        fake_sfm = MagicMock()
+        fake_sfm.run = fake_run
+
+        proc = MagicMock()
+        proc.returncode = 0
+
+        with patch.dict("sys.modules", {"static_ffmpeg": fake_sfm, "static_ffmpeg.run": fake_run}):
+            with patch("subprocess.run", return_value=proc):
+                assert has_ffmpeg() is True
 
     def test_false_when_neither_present(self, monkeypatch):
-        monkeypatch.setattr(
-            "core.dependency_manager.has_system_ffmpeg", lambda: False
-        )
-        monkeypatch.setattr(
-            "core.dependency_manager.is_importable", lambda name: False
-        )
-        assert has_ffmpeg() is False
+        monkeypatch.setattr("core.dependency_manager.get_bundled_ffmpeg", lambda: None)
+        monkeypatch.setattr("core.dependency_manager.has_system_ffmpeg", lambda: False)
 
-    def test_static_ffmpeg_importable_but_add_paths_not_called_does_not_lie(
-        self, monkeypatch
-    ):
+        with patch.dict("sys.modules", {"static_ffmpeg": None}):
+            assert has_ffmpeg() is False
+
+    def test_false_when_static_ffmpeg_binary_not_executable(self, monkeypatch, tmp_path):
         """
-        has_ffmpeg() returns True if static_ffmpeg is importable —
-        even before add_paths() is called. This is the known design tradeoff:
-        the package presence is used as a proxy. This test documents the current
-        behaviour so we notice if it changes unexpectedly.
+        The fixed behaviour: has_ffmpeg() returns False when static_ffmpeg is
+        importable but the binary cannot be executed (antivirus quarantine).
+        Previously, has_ffmpeg() returned True merely because the package was
+        importable — causing a confusing silent failure in yt-dlp downstream.
         """
-        monkeypatch.setattr(
-            "core.dependency_manager.has_system_ffmpeg", lambda: False
+        monkeypatch.setattr("core.dependency_manager.get_bundled_ffmpeg", lambda: None)
+        monkeypatch.setattr("core.dependency_manager.has_system_ffmpeg", lambda: False)
+
+        fake_ffmpeg = tmp_path / "ffmpeg.exe"
+        fake_ffmpeg.touch()
+
+        fake_run = MagicMock()
+        fake_run.get_platform_executables_or_raise.return_value = (
+            str(fake_ffmpeg), str(tmp_path / "ffprobe.exe")
         )
-        # static_ffmpeg importable but add_paths() not yet called
-        monkeypatch.setattr(
-            "core.dependency_manager.is_importable",
-            lambda name: name == "static_ffmpeg",
-        )
-        # Current implementation: returns True because package is importable.
-        # See test_ffmpeg_path.py for the end-to-end PATH verification tests.
-        result = has_ffmpeg()
-        assert result is True  # documents current behaviour
+        fake_sfm = MagicMock()
+        fake_sfm.run = fake_run
+
+        with patch.dict("sys.modules", {"static_ffmpeg": fake_sfm, "static_ffmpeg.run": fake_run}):
+            with patch("subprocess.run", side_effect=PermissionError("AV blocked")):
+                assert has_ffmpeg() is False
+
+    def test_true_when_bundled_ffmpeg_present(self, tmp_path, monkeypatch, frozen_exe_env):
+        """Bundled installer binaries take priority over everything else."""
+        ffmpeg_dir = frozen_exe_env / "ffmpeg"
+        ffmpeg_dir.mkdir()
+        (ffmpeg_dir / "ffmpeg.exe").touch()
+        (ffmpeg_dir / "ffprobe.exe").touch()
+
+        assert has_ffmpeg() is True
 
 
 # ── get_user_packages_dir ─────────────────────────────────────────────────────

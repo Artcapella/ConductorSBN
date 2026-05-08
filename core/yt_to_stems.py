@@ -255,6 +255,7 @@ def download_audio(url: str, output_dir: str, verbose: bool = False) -> str:
         Path to the downloaded WAV file.
     """
     import yt_dlp
+    from core.dependency_manager import get_bundled_ffmpeg
 
     os.makedirs(output_dir, exist_ok=True)
 
@@ -274,6 +275,12 @@ def download_audio(url: str, output_dir: str, verbose: bool = False) -> str:
         "quiet": not verbose,
         "no_warnings": not verbose,
     }
+
+    # Pass the bundled ffmpeg directory explicitly so yt-dlp never needs PATH.
+    # This bypasses the whole static-ffmpeg add_paths() / antivirus chain.
+    bundled = get_bundled_ffmpeg()
+    if bundled:
+        ydl_opts["ffmpeg_location"] = str(bundled[0].parent)
 
     print(f"Downloading audio from: {url}")
     try:

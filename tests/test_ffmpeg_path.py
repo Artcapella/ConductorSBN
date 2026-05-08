@@ -23,20 +23,60 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import core.dependency_manager as dm
 
 
-# ── Scenario A: static_ffmpeg importable, add_paths() never called ────────────
+# ── Scenario A: static_ffmpeg importable but binary not yet accessible ────────
 
-class TestScenarioA_NeverCalled:
+class TestScenarioA_ImportableButBinaryNotAccessible:
     """
-    static_ffmpeg is installed (importable) but the app hasn't called
-    add_paths() yet.  has_ffmpeg() should return True because the package
-    is present — the binary will be registered when ensure_static_ffmpeg()
-    runs at startup.  This documents that has_ffmpeg() is a package-presence
-    check, NOT a binary-on-PATH check.
+    static_ffmpeg is installed (importable) but add_paths() has not been called
+    so the binary is not on PATH and also cannot be executed directly.
+
+    After the fix, has_ffmpeg() now probes the binary with ``ffmpeg -version``
+    before returning True. A package being importable is no longer sufficient —
+    the binary must actually run. This closes the gap where yt-dlp would fail
+    silently even though has_ffmpeg() reported True.
     """
-    def test_has_ffmpeg_true_when_importable_even_before_add_paths(self, monkeypatch):
+    def test_has_ffmpeg_false_when_importable_but_binary_blocked(
+        self, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(dm, "get_bundled_ffmpeg", lambda: None)
         monkeypatch.setattr(dm, "has_system_ffmpeg", lambda: False)
-        monkeypatch.setattr(dm, "is_importable", lambda name: name == "static_ffmpeg")
-        assert dm.has_ffmpeg() is True
+
+        fake_ffmpeg = tmp_path / "ffmpeg.exe"
+        fake_ffmpeg.touch()
+
+        fake_run = MagicMock()
+        fake_run.get_platform_executables_or_raise.return_value = (
+            str(fake_ffmpeg), str(tmp_path / "ffprobe.exe")
+        )
+        fake_sfm = MagicMock()
+        fake_sfm.run = fake_run
+
+        with patch.dict("sys.modules", {"static_ffmpeg": fake_sfm, "static_ffmpeg.run": fake_run}):
+            with patch("subprocess.run", side_effect=PermissionError("blocked")):
+                assert dm.has_ffmpeg() is False
+
+    def test_has_ffmpeg_true_when_importable_and_binary_runs(
+        self, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(dm, "get_bundled_ffmpeg", lambda: None)
+        monkeypatch.setattr(dm, "has_system_ffmpeg", lambda: False)
+
+        fake_ffmpeg = tmp_path / "ffmpeg.exe"
+        fake_ffmpeg.touch()
+
+        fake_run = MagicMock()
+        fake_run.get_platform_executables_or_raise.return_value = (
+            str(fake_ffmpeg), str(tmp_path / "ffprobe.exe")
+        )
+        fake_sfm = MagicMock()
+        fake_sfm.run = fake_run
+
+        proc = MagicMock()
+        proc.returncode = 0
+
+        with patch.dict("sys.modules", {"static_ffmpeg": fake_sfm, "static_ffmpeg.run": fake_run}):
+            with patch("subprocess.run", return_value=proc):
+                assert dm.has_ffmpeg() is True
 
 
 # ── Scenario B: add_paths() called, PATH updated correctly ───────────────────
@@ -158,20 +198,37 @@ class TestScenarioC_AddPathsNoop:
         except ImportError:
             pytest.skip("yt_dlp not installed — skipping integration scenario")
 
-    def test_gap_documented_has_ffmpeg_true_but_binary_missing(self, monkeypatch):
+    def test_gap_closed_has_ffmpeg_false_when_binary_not_executable(
+        self, monkeypatch, tmp_path
+    ):
         """
-        Documents the gap: has_ffmpeg() returns True (package importable) even
-        though the actual ffmpeg binary is not accessible via PATH.
-        This is why yt-dlp silently fails on a machine where static-ffmpeg
-        installed but add_paths() didn't stick.
+        Regression guard for the previously-documented gap: has_ffmpeg() used to
+        return True merely because static_ffmpeg was importable, even when the
+        binary couldn't actually be executed (antivirus quarantine).
+
+        After the fix, has_ffmpeg() probes the binary. If the probe fails,
+        has_ffmpeg() returns False — so the UI correctly shows the dep-banner
+        instead of letting yt-dlp fail silently.
         """
+        monkeypatch.setattr(dm, "get_bundled_ffmpeg", lambda: None)
+
         import shutil
         monkeypatch.setattr(shutil, "which", lambda cmd: None)
-        monkeypatch.setattr(dm, "is_importable", lambda name: name == "static_ffmpeg")
 
-        # Gap: has_ffmpeg() says True, but the binary won't be found by subprocess
-        assert dm.has_ffmpeg() is True        # package present → True
-        assert dm.has_system_ffmpeg() is False  # binary absent → False
+        fake_ffmpeg = tmp_path / "ffmpeg.exe"
+        fake_ffmpeg.touch()
+
+        fake_run = MagicMock()
+        fake_run.get_platform_executables_or_raise.return_value = (
+            str(fake_ffmpeg), str(tmp_path / "ffprobe.exe")
+        )
+        fake_sfm = MagicMock()
+        fake_sfm.run = fake_run
+
+        with patch.dict("sys.modules", {"static_ffmpeg": fake_sfm, "static_ffmpeg.run": fake_run}):
+            with patch("subprocess.run", side_effect=PermissionError("AV blocked")):
+                assert dm.has_ffmpeg() is False       # gap closed — binary blocked → False
+                assert dm.has_system_ffmpeg() is False  # binary absent from PATH → False
 
 
 # ── Scenario D: add_paths() raises an exception ───────────────────────────────

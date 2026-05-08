@@ -275,9 +275,56 @@ def has_system_ffmpeg() -> bool:
     return shutil.which("ffmpeg") is not None
 
 
+def get_bundled_ffmpeg() -> tuple[Path, Path] | None:
+    """
+    Return (ffmpeg_path, ffprobe_path) if installer-bundled binaries exist.
+
+    Frozen exe:  <exe_dir>/ffmpeg/ placed there by Inno Setup.
+    Dev mode:    <project_root>/dist/ConductorSBN/ffmpeg/ for local builds.
+    """
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).parent
+    else:
+        exe_dir = Path(__file__).resolve().parent.parent / "dist" / "ConductorSBN"
+
+    ffmpeg  = exe_dir / "ffmpeg" / "ffmpeg.exe"
+    ffprobe = exe_dir / "ffmpeg" / "ffprobe.exe"
+    if ffmpeg.is_file() and ffprobe.is_file():
+        return ffmpeg, ffprobe
+    return None
+
+
 def has_ffmpeg() -> bool:
-    """Return True if ffmpeg is available via PATH or via static-ffmpeg."""
-    return has_system_ffmpeg() or is_importable("static_ffmpeg")
+    """
+    Return True if a usable ffmpeg binary is available.
+
+    Priority:
+      1. Installer-bundled ffmpeg/ffprobe next to the exe (Program Files).
+      2. System ffmpeg on PATH.
+      3. static-ffmpeg package — only if the binary is actually executable.
+         A file-existence check alone is not enough: antivirus (Avast, Defender)
+         frequently quarantines unsigned ffmpeg.exe in AppData while leaving the
+         file on disk, causing yt-dlp to fail silently.  Running ``ffmpeg -version``
+         catches that case before it reaches yt-dlp.
+    """
+    if get_bundled_ffmpeg() is not None:
+        return True
+    if has_system_ffmpeg():
+        return True
+    try:
+        from static_ffmpeg import run as sf_run  # type: ignore
+        ffmpeg_path, _ = sf_run.get_platform_executables_or_raise()
+        if Path(ffmpeg_path).is_file():
+            subprocess.run(
+                [ffmpeg_path, "-version"],
+                capture_output=True,
+                timeout=5,
+                check=True,
+            )
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def check_stems_deps() -> dict[str, bool]:

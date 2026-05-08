@@ -242,6 +242,61 @@ class TestDownloadAudio:
 
         assert Path(result).name == "new.wav"
 
+    def test_ydl_opts_include_ffmpeg_location_when_bundled(self, tmp_path):
+        """download_audio() passes ffmpeg_location to yt-dlp when bundled binaries exist."""
+        try:
+            import yt_dlp
+        except ImportError:
+            pytest.skip("yt_dlp not installed")
+
+        ffmpeg_dir = tmp_path / "ffmpeg"
+        ffmpeg_dir.mkdir()
+        ffmpeg_exe  = ffmpeg_dir / "ffmpeg.exe"
+        ffprobe_exe = ffmpeg_dir / "ffprobe.exe"
+        ffmpeg_exe.touch()
+        ffprobe_exe.touch()
+
+        captured_opts = {}
+
+        class FakeYDL:
+            def __init__(self, opts): captured_opts.update(opts)
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def extract_info(self, url, download):
+                (tmp_path / "track.wav").touch()
+                return {"title": "track"}
+
+        with patch.object(yt_dlp, "YoutubeDL", FakeYDL):
+            with patch("core.dependency_manager.get_bundled_ffmpeg",
+                       return_value=(ffmpeg_exe, ffprobe_exe)):
+                download_audio("https://example.com/fake", str(tmp_path))
+
+        assert "ffmpeg_location" in captured_opts
+        assert captured_opts["ffmpeg_location"] == str(ffmpeg_dir)
+
+    def test_ydl_opts_no_ffmpeg_location_when_not_bundled(self, tmp_path):
+        """download_audio() omits ffmpeg_location when no bundled binaries are present."""
+        try:
+            import yt_dlp
+        except ImportError:
+            pytest.skip("yt_dlp not installed")
+
+        captured_opts = {}
+
+        class FakeYDL:
+            def __init__(self, opts): captured_opts.update(opts)
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def extract_info(self, url, download):
+                (tmp_path / "track.wav").touch()
+                return {"title": "track"}
+
+        with patch.object(yt_dlp, "YoutubeDL", FakeYDL):
+            with patch("core.dependency_manager.get_bundled_ffmpeg", return_value=None):
+                download_audio("https://example.com/fake", str(tmp_path))
+
+        assert "ffmpeg_location" not in captured_opts
+
 
 # ── _separate_stems_subprocess environment ────────────────────────────────────
 
