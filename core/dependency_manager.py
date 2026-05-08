@@ -522,7 +522,28 @@ def ensure_static_ffmpeg() -> None:
     try:
         import static_ffmpeg  # type: ignore
         static_ffmpeg.add_paths()
-        print("[DependencyManager] static-ffmpeg paths registered.")
+        # Verify the binary is actually discoverable after add_paths().
+        # If not, antivirus software (e.g. Avast) is likely blocking execution
+        # of the unsigned ffmpeg.exe placed in the AppData packages directory.
+        if not has_system_ffmpeg():
+            try:
+                pkg_dir = os.path.dirname(static_ffmpeg.__file__)
+            except Exception:
+                pkg_dir = str(get_user_packages_dir() / "static_ffmpeg")
+            print(
+                "[DependencyManager] WARNING: static_ffmpeg.add_paths() ran but "
+                "ffmpeg is still not on PATH.\n"
+                f"  Package location: {pkg_dir}\n"
+                "  Most likely cause: antivirus software (e.g. Avast, Defender) is\n"
+                "  blocking execution of ffmpeg.exe in your AppData folder.\n"
+                "  Fix option 1 — Add an AV exclusion for:\n"
+                f"    {get_user_packages_dir()}\n"
+                "  Fix option 2 — Install system ffmpeg (trusted, AV-friendly):\n"
+                "    winget install Gyan.FFmpeg\n"
+                "  After either fix, restart the app."
+            )
+        else:
+            print("[DependencyManager] static-ffmpeg paths registered.")
     except ImportError:
         pass  # not installed yet — the banner will prompt the user
     except Exception as exc:

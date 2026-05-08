@@ -349,25 +349,55 @@ class TestFfmpegPostprocessorRequirement:
             "If this fails, ensure_static_ffmpeg() is not registering the binary correctly."
         )
 
-    def test_download_audio_raises_on_missing_wav(self, tmp_path, monkeypatch):
+    def test_download_audio_raises_on_missing_wav_no_ffmpeg(self, tmp_path, monkeypatch):
         """
-        download_audio() raises FileNotFoundError when no .wav file is produced —
-        which happens when ffmpeg is missing and the postprocessor fails.
+        download_audio() raises FileNotFoundError with an AV hint when static_ffmpeg
+        is installed but ffmpeg is still not on PATH (the known Avast scenario).
         """
         try:
             import yt_dlp
         except ImportError:
             pytest.skip("yt_dlp not installed")
 
+        import shutil
+        monkeypatch.setattr(shutil, "which", lambda cmd: None)
+
         class FakeYDL:
             def __init__(self, opts): pass
             def __enter__(self): return self
             def __exit__(self, *a): pass
             def extract_info(self, url, download):
-                # Postprocessor "succeeds" but leaves no WAV (ffmpeg absent)
+                return {"title": "test_track"}
+
+        fake_sfm = MagicMock()
+
+        with patch.object(yt_dlp, "YoutubeDL", FakeYDL):
+            with patch.dict("sys.modules", {"static_ffmpeg": fake_sfm}):
+                from core.yt_to_stems import download_audio
+                with pytest.raises(FileNotFoundError, match="antivirus"):
+                    download_audio("https://example.com/fake", str(tmp_path))
+
+    def test_download_audio_raises_generic_when_no_static_ffmpeg_either(
+        self, tmp_path, monkeypatch
+    ):
+        """When neither system ffmpeg nor static_ffmpeg is present, show the install banner hint."""
+        try:
+            import yt_dlp
+        except ImportError:
+            pytest.skip("yt_dlp not installed")
+
+        import shutil
+        monkeypatch.setattr(shutil, "which", lambda cmd: None)
+
+        class FakeYDL:
+            def __init__(self, opts): pass
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def extract_info(self, url, download):
                 return {"title": "test_track"}
 
         with patch.object(yt_dlp, "YoutubeDL", FakeYDL):
-            from core.yt_to_stems import download_audio
-            with pytest.raises(FileNotFoundError, match="No WAV file found"):
-                download_audio("https://example.com/fake", str(tmp_path))
+            with patch.dict("sys.modules", {"static_ffmpeg": None}):
+                from core.yt_to_stems import download_audio
+                with pytest.raises(FileNotFoundError, match="Install All"):
+                    download_audio("https://example.com/fake", str(tmp_path))

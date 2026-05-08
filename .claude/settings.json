@@ -52,7 +52,13 @@
       "Bash(\"D:\\\\ConductorSBN\\\\python_env\\\\python.exe\" -c \"from typing_extensions import TypeAlias; import torch; print\\('torch', torch.__version__\\); print\\('OK'\\)\")",
       "Bash(python -m pytest tests/ --collect-only)",
       "Bash(python -m pytest tests/ -v --tb=short)",
-      "Bash(python -m pytest tests/ -v)"
+      "Bash(python -m pytest tests/ -v)",
+      "Bash(Get-ChildItem -Path \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\" -Recurse -Force)",
+      "Bash(Select-Object FullName)",
+      "Bash(Get-ChildItem \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\\\\assets\\\\textures\\\\icons\\\\tool.png\\\\icons\\\\ffffff\\\\transparent\\\\1x1\" -Recurse -Filter \"*.png\")",
+      "Bash(Select-Object -ExpandProperty Name)",
+      "Bash(Sort-Object)",
+      "Bash(Get-Unique)"
     ],
     "additionalDirectories": [
       "c:\\Users\\cayde\\Desktop\\ConductorSBN"

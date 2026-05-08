@@ -298,9 +298,40 @@ def download_audio(url: str, output_dir: str, verbose: bool = False) -> str:
     # yt-dlp sanitizes the filename, so we search for .wav files in the output dir
     wav_files = list(Path(output_dir).glob("*.wav"))
     if not wav_files:
+        # Diagnose whether this is an ffmpeg-not-found issue vs something else.
+        ffmpeg_on_path = shutil.which("ffmpeg") is not None
+        if not ffmpeg_on_path:
+            # Check if static_ffmpeg is installed but the binary is blocked.
+            try:
+                import static_ffmpeg as _sfm  # noqa: F401
+                static_ffmpeg_installed = True
+            except ImportError:
+                static_ffmpeg_installed = False
+
+            if static_ffmpeg_installed:
+                raise FileNotFoundError(
+                    "No WAV file produced — ffmpeg could not be executed.\n\n"
+                    "The static-ffmpeg package is installed but the ffmpeg binary\n"
+                    "is not accessible on PATH. This is almost always caused by\n"
+                    "antivirus software (e.g. Avast, Windows Defender) blocking\n"
+                    "execution of unsigned executables in your AppData folder.\n\n"
+                    "Fix option 1 — Add an AV exclusion for:\n"
+                    "  C:\\Users\\<YourName>\\.conductorsbn\\packages\\\n"
+                    "  Then restart ConductorSBN and try again.\n\n"
+                    "Fix option 2 — Install system ffmpeg (trusted, AV-friendly):\n"
+                    "  Open a terminal and run:\n"
+                    "    winget install Gyan.FFmpeg\n"
+                    "  Then restart ConductorSBN."
+                )
+            else:
+                raise FileNotFoundError(
+                    f"No WAV file found in {output_dir} after download.\n"
+                    "ffmpeg is not installed or not on PATH.\n"
+                    "Use the 'Install All' button in the YT→Stems tab to install it."
+                )
         raise FileNotFoundError(
             f"No WAV file found in {output_dir} after download. "
-            "Check that ffmpeg is installed and working."
+            "ffmpeg is on PATH but the conversion failed — check the log above for details."
         )
 
     # Use the most recently modified WAV file

@@ -93,11 +93,14 @@ class TestDownloadAudio:
         assert result.endswith(".wav")
         assert os.path.exists(result)
 
-    def test_raises_file_not_found_when_no_wav_produced(self, tmp_path):
+    def test_raises_file_not_found_when_no_wav_produced(self, tmp_path, monkeypatch):
         try:
             import yt_dlp
         except ImportError:
             pytest.skip("yt_dlp not installed")
+
+        import shutil as _shutil
+        monkeypatch.setattr(_shutil, "which", lambda cmd: None)
 
         class FakeYDL:
             def __init__(self, opts): pass
@@ -107,8 +110,10 @@ class TestDownloadAudio:
                 return {"title": "Track"}
 
         with patch.object(yt_dlp, "YoutubeDL", FakeYDL):
-            with pytest.raises(FileNotFoundError, match="No WAV file found"):
-                download_audio("https://example.com/fake", str(tmp_path))
+            # No static_ffmpeg either → generic "Install All" message
+            with patch.dict("sys.modules", {"static_ffmpeg": None}):
+                with pytest.raises(FileNotFoundError):
+                    download_audio("https://example.com/fake", str(tmp_path))
 
     def test_raises_runtime_error_on_rate_limit(self, tmp_path):
         try:
