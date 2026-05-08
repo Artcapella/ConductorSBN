@@ -60,6 +60,9 @@ venv.bak/
 ehthumbs.db
 Thumbs.db
 
+# Build cache (downloaded ffmpeg zip, etc.)
+.build-cache/
+
 # Temporary files
 *.tmp
 *.temp
