@@ -112,6 +112,16 @@ def build_exe() -> None:
     print(f"\n  Built: dist/ConductorSBN/ConductorSBN.exe")
 
 
+def fetch_ffmpeg() -> None:
+    header("Fetching bundled FFmpeg binaries")
+    fetch_script = ROOT / "installer" / "fetch_ffmpeg.py"
+    if not fetch_script.exists():
+        print("  [SKIP] installer/fetch_ffmpeg.py not found — ffmpeg will not be bundled.")
+        print("         yt-dlp will fall back to system PATH / static-ffmpeg at runtime.")
+        return
+    run([sys.executable, str(fetch_script)])
+
+
 def copy_python_env() -> None:
     header("Copying bundled Python environment")
     env_src = ROOT / "python_env"
@@ -172,6 +182,7 @@ def main() -> None:
     clean()
     build_exe()
     copy_python_env()
+    fetch_ffmpeg()
 
     if not args.no_zip:
         compress()

@@ -56,6 +56,13 @@ Source: "{#SrcRoot}\dist\ConductorSBN\{#MyAppExeName}"; DestDir: "{app}"; Flags:
 Source: "{#SrcRoot}\dist\ConductorSBN\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Runtime pip-installed packages (may not exist on a fresh build)
 Source: "{#SrcRoot}\dist\ConductorSBN\packages\*"; DestDir: "{app}\packages"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+; FFmpeg + FFprobe, fetched at build time by installer/fetch_ffmpeg.py.
+; Shipped under {app}\ffmpeg\ so they land in Program Files (trusted by AV).
+; skipifsourcedoesntexist: safe to build the installer without ffmpeg, but
+; the app will fall back to static-ffmpeg / system PATH at runtime.
+Source: "{#SrcRoot}\dist\ConductorSBN\ffmpeg\ffmpeg.exe";  DestDir: "{app}\ffmpeg"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SrcRoot}\dist\ConductorSBN\ffmpeg\ffprobe.exe"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SrcRoot}\dist\ConductorSBN\ffmpeg\LICENSE.txt"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion skipifsourcedoesntexist
 ; Bundled portable Python (torch, demucs, yt-dlp, librosa, soundfile)
 Source: "{#SrcRoot}\dist\ConductorSBN\python_env\*"; DestDir: "{app}\python_env"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; VC++ 2015-2022 redistributable
