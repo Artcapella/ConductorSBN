@@ -53,10 +53,11 @@ class SetupView(ctk.CTkFrame):
 
         # ── Row config ────────────────────────────────────────────────
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(3, weight=1)  # log box expands
+        self.grid_rowconfigure(4, weight=1)  # log box expands
 
         self._build_header()
         self._build_packages_section()
+        self._build_ffmpeg_path_section()
         self._build_assets_section()
         self._build_log_section()
         self._refresh_all_status()
@@ -148,12 +149,88 @@ class SetupView(ctk.CTkFrame):
         )
         self._pkg_status_lbl.grid(row=0, column=1, sticky="w")
 
+    # ── FFmpeg PATH instructions ──────────────────────────────────────
+
+    _FFMPEG_PATH = r"C:\Program Files\ConductorSBN\ffmpeg"
+
+    def _build_ffmpeg_path_section(self):
+        tm = self._tm
+        frame = ctk.CTkFrame(self, corner_radius=8)
+        frame.grid(row=2, column=0, sticky="ew", padx=8, pady=(8, 0))
+        frame.grid_columnconfigure(0, weight=1)
+
+        # Section title row
+        title_row = ctk.CTkFrame(frame, fg_color="transparent")
+        title_row.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 4))
+        title_row.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(
+            title_row,
+            text="Add FFmpeg to Windows PATH  (optional)",
+            font=ctk.CTkFont(size=13, weight="bold"),
+            text_color=tm.get_color("fg_primary", "#E8D5A3"),
+        ).grid(row=0, column=0, sticky="w")
+
+        ctk.CTkLabel(
+            title_row,
+            text="Only needed if antivirus blocks the bundled binary",
+            font=ctk.CTkFont(size=11),
+            text_color=tm.get_color("fg_secondary", "gray60"),
+        ).grid(row=0, column=1, padx=12, sticky="w")
+
+        # Path display + copy button
+        path_row = ctk.CTkFrame(frame, fg_color="transparent")
+        path_row.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 6))
+        path_row.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            path_row,
+            text=f"FFmpeg location:  {self._FFMPEG_PATH}",
+            font=ctk.CTkFont(family="Courier New", size=11),
+            text_color=tm.get_color("fg_secondary", "gray60"),
+            anchor="w",
+        ).grid(row=0, column=0, sticky="w")
+
+        self._copy_path_btn = ctk.CTkButton(
+            path_row,
+            text="Copy Path",
+            width=90, height=26,
+            font=ctk.CTkFont(size=11),
+            command=self._copy_ffmpeg_path,
+        )
+        self._copy_path_btn.grid(row=0, column=1, padx=(10, 0))
+
+        # Step-by-step instructions
+        steps = (
+            "1.  Press  Win + S,  type  \"environment variables\",  open\n"
+            "    Edit the system environment variables.\n"
+            "2.  Click  Environment Variables…  (bottom of the dialog).\n"
+            "3.  In the  System variables  list, select  Path  → Edit…\n"
+            "4.  Click  New  and paste the path shown above.\n"
+            "5.  Click  OK  on every open dialog to save.\n"
+            "6.  Restart ConductorSBN."
+        )
+        ctk.CTkLabel(
+            frame,
+            text=steps,
+            font=ctk.CTkFont(family="Courier New", size=11),
+            text_color=tm.get_color("fg_secondary", "gray60"),
+            justify="left",
+            anchor="w",
+        ).grid(row=2, column=0, sticky="w", padx=24, pady=(0, 10))
+
+    def _copy_ffmpeg_path(self):
+        self.clipboard_clear()
+        self.clipboard_append(self._FFMPEG_PATH)
+        self._copy_path_btn.configure(text="Copied ✓")
+        self.after(2000, lambda: self._copy_path_btn.configure(text="Copy Path"))
+
     # ── Assets section ────────────────────────────────────────────────
 
     def _build_assets_section(self):
         tm = self._tm
         frame = ctk.CTkFrame(self, corner_radius=8)
-        frame.grid(row=2, column=0, sticky="ew", padx=8, pady=(8, 0))
+        frame.grid(row=3, column=0, sticky="ew", padx=8, pady=(8, 0))
         frame.grid_columnconfigure(0, weight=1)
 
         # Section title
@@ -232,7 +309,7 @@ class SetupView(ctk.CTkFrame):
     def _build_log_section(self):
         tm = self._tm
         log_frame = ctk.CTkFrame(self, corner_radius=8)
-        log_frame.grid(row=3, column=0, sticky="nsew", padx=8, pady=8)
+        log_frame.grid(row=4, column=0, sticky="nsew", padx=8, pady=8)
         log_frame.grid_columnconfigure(0, weight=1)
         log_frame.grid_rowconfigure(1, weight=1)
 

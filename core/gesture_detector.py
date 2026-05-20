@@ -689,7 +689,7 @@ class GestureDetector:
                             gesture = Gesture.NONE
                             confidence = 0.0
 
-                        if self.show_preview or self.frame_callback:
+                        if self.show_preview:
                             self._draw_landmarks(frame, landmarks)
 
                     self._current_gesture = gesture.name

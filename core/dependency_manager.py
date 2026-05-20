@@ -100,7 +100,7 @@ def _is_store_python(path: str) -> bool:
     """
     Return True if *path* is a Windows Store Python stub.
 
-    Store stubs live under %LOCALAPPDATA%\Microsoft\WindowsApps\ and behave
+    Store stubs live under %LOCALAPPDATA%\\Microsoft\\WindowsApps\\ and behave
     unreliably when spawned as subprocesses by non-Store apps: the stub's COM
     activation can silently load a *different* Python version's DLL (e.g. load
     python313.dll while the path says Python 3.11), causing every C-extension
@@ -279,18 +279,26 @@ def get_bundled_ffmpeg() -> tuple[Path, Path] | None:
     """
     Return (ffmpeg_path, ffprobe_path) if installer-bundled binaries exist.
 
-    Frozen exe:  <exe_dir>/ffmpeg/ placed there by Inno Setup.
-    Dev mode:    <project_root>/dist/ConductorSBN/ffmpeg/ for local builds.
+    Frozen exe:  <exe_dir>/ffmpeg/  — derived from sys.executable at runtime,
+                 which is the actual installation directory (Program Files etc.).
+    Dev mode:    scan <project_root>/ then every <project_root>/dist/*/ subdir
+                 so whichever PyInstaller output contains ffmpeg is found
+                 without hardcoding the app name.
     """
     if getattr(sys, "frozen", False):
-        exe_dir = Path(sys.executable).parent
+        candidates = [Path(sys.executable).parent]
     else:
-        exe_dir = Path(__file__).resolve().parent.parent / "dist" / "ConductorSBN"
+        root = Path(__file__).resolve().parent.parent
+        candidates = [root]
+        dist = root / "dist"
+        if dist.is_dir():
+            candidates.extend(sorted(dist.iterdir()))
 
-    ffmpeg  = exe_dir / "ffmpeg" / "ffmpeg.exe"
-    ffprobe = exe_dir / "ffmpeg" / "ffprobe.exe"
-    if ffmpeg.is_file() and ffprobe.is_file():
-        return ffmpeg, ffprobe
+    for base in candidates:
+        ffmpeg  = base / "ffmpeg" / "ffmpeg.exe"
+        ffprobe = base / "ffmpeg" / "ffprobe.exe"
+        if ffmpeg.is_file() and ffprobe.is_file():
+            return ffmpeg, ffprobe
     return None
 
 

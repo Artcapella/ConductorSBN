@@ -54,6 +54,20 @@ import tempfile
 import threading
 from pathlib import Path
 
+# ---------------------------------------------------------------------------
+# sys.path bootstrap — must come before any 'from core.*' import.
+#
+# When this script is launched as a subprocess (by the web server or the
+# desktop GUI), the calling process sets PYTHONPATH=<project_root>.  However,
+# portable Python distributions ship with a ._pth file that silently suppresses
+# PYTHONPATH processing.  We therefore add the project root explicitly here so
+# the script is self-contained regardless of how the interpreter was invoked.
+# ---------------------------------------------------------------------------
+_SCRIPT_DIR  = Path(__file__).resolve().parent   # .../core/
+_PROJECT_ROOT = _SCRIPT_DIR.parent               # .../ConductorSBN/
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
 from core.dependency_manager import get_bundled_ffmpeg
 
 
@@ -283,24 +297,62 @@ def download_audio(url: str, output_dir: str, verbose: bool = False) -> str:
     if bundled:
         ydl_opts["ffmpeg_location"] = str(bundled[0].parent)
 
-    print(f"Downloading audio from: {url}")
-    try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+    # YouTube increasingly requires a logged-in session to avoid bot checks.
+    # Try extracting cookies from each installed browser in turn; the first
+    # one that succeeds (i.e. doesn't raise on cookie extraction) is used.
+    # Browsers are tried in rough order of Windows market share.
+    _BROWSERS = ("chrome", "edge", "firefox", "chromium", "opera", "brave")
+
+    def _attempt(opts: dict) -> tuple:
+        with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=True)
-            title = info.get("title", "audio")
+            return info.get("title", "audio"), True
+
+    def _is_bot_error(msg: str) -> bool:
+        return "Sign in to confirm" in msg or "bot" in msg.lower()
+
+    print(f"Downloading audio from: {url}")
+    title = "audio"
+    last_error: Exception | None = None
+
+    # First try without cookies (fastest, works for most public videos).
+    try:
+        title, _ = _attempt(ydl_opts)
+        last_error = None
     except yt_dlp.utils.DownloadError as e:
-        msg = str(e)
+        last_error = e
+        if _is_bot_error(str(e)):
+            # Retry with each browser's cookie jar until one works.
+            for browser in _BROWSERS:
+                opts_with_cookies = {**ydl_opts, "cookiesfrombrowser": (browser,)}
+                try:
+                    print(f"  Retrying with {browser} cookies…")
+                    title, _ = _attempt(opts_with_cookies)
+                    last_error = None
+                    break
+                except Exception as retry_err:
+                    last_error = retry_err
+
+    if last_error is not None:
+        msg = str(last_error)
         if "429" in msg or "Too Many Requests" in msg or "rate" in msg.lower():
             raise RuntimeError(
                 "RATE LIMITED by YouTube (HTTP 429 / Too Many Requests).\n"
                 "  YouTube is throttling this IP. Suggestions:\n"
                 "    • Wait 15–30 minutes before retrying.\n"
                 "    • Use a VPN or different network.\n"
-                "    • Add cookies via yt-dlp --cookies-from-browser or --cookies.\n"
                 "    • Reduce batch size / add delays between downloads.\n"
-                f"  Original error: {e}"
-            ) from e
-        raise
+                f"  Original error: {last_error}"
+            ) from last_error
+        if _is_bot_error(msg):
+            raise RuntimeError(
+                "YouTube bot-check failed even after trying browser cookies.\n"
+                "  Make sure Chrome, Edge, or Firefox is installed and signed in to YouTube.\n"
+                "  If the browser profile is open, close it and retry — locked cookie files\n"
+                "  cannot be read while the browser is running.\n"
+                f"  Original error: {last_error}"
+            ) from last_error
+        raise last_error
 
     # Find the downloaded WAV file
     # yt-dlp sanitizes the filename, so we search for .wav files in the output dir

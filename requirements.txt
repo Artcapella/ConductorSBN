@@ -21,5 +21,11 @@ scipy>=1.10.0
 # Feature: Spotify (optional — only needed for Spotify integration)
 # spotipy>=2.23.0
 
+# Web GUI (browser-based interface)
+flask>=3.0.0
+
+# Desktop GUI — native window wrapping the web GUI (Windows uses WebView2/Edge)
+pywebview>=5.0
+
 # Optional (recommended on Windows for microphone support)
 # pyaudio

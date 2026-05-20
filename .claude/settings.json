@@ -74,7 +74,24 @@
       "Bash(dir /s /b \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\\\\dist\\\\ConductorSBN\\\\_internal\\\\*dependency_manager*\")",
       "Bash(dir /s /b \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\\\\dist\\\\ConductorSBN\\\\_internal\\\\*yt_to_stems*\")",
       "Bash(python -m PyInstaller.utils.cliutils.archive_viewer dist/ConductorSBN/ConductorSBN.exe)",
-      "Bash(python -)"
+      "Bash(python -)",
+      "WebFetch(domain:api.anthropic.com)",
+      "PowerShell(Get-ChildItem -Path \"C:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\" -Force | Select-Object Name, @{Name=\"Type\";Expression={if\\($_.PSIsContainer\\){\"DIR\"}else{\"FILE\"}}} | Format-Table -AutoSize)",
+      "Bash(python -c \"import flask; print\\('Flask', flask.__version__\\)\")",
+      "Bash(Get-ChildItem -Path \"C:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\" -Recurse -Name)",
+      "Bash(Select-Object -First 50)",
+      "Bash(python -c \"import ast, sys; files = ['gui_web/server.py','gui_web/backend.py']; [print\\(f+': OK'\\) or None for f in files if ast.parse\\(open\\(f\\).read\\(\\)\\)]\")",
+      "Bash(python -c \"import sys; sys.path.insert\\(0,'.'\\); from gui_web.server import app; print\\('server imports OK, routes:', [r.rule for r in app.url_map.iter_rules\\(\\) if not r.rule.startswith\\('/static'\\)]\\)\")",
+      "Bash(Get-ChildItem -Path \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\" -Recurse -Directory)",
+      "Bash(Select-Object -ExpandProperty FullName)",
+      "Bash(python -c \"from gui_web.server import app; print\\('OK'\\)\")",
+      "Bash(Get-ChildItem -Path \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\\\\gui_web\\\\\" -Recurse -Force | Select-Object FullName | head -100)",
+      "Bash(Get-ChildItem -Path \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\" -Recurse)",
+      "Bash(xargs wc -l)",
+      "Bash(python -m pip install pywebview --quiet)",
+      "Bash(python -c \"import webview; print\\('pywebview', webview.__version__\\)\")",
+      "Bash(python -c \"import webview; print\\('pywebview OK, guilib:', webview.guilib\\)\")",
+      "Bash(python -c \"import desktop_main; print\\('desktop_main imports OK'\\)\")"
     ],
     "additionalDirectories": [
       "c:\\Users\\cayde\\Desktop\\ConductorSBN"

@@ -85,7 +85,7 @@ def _force_rmtree(path: Path) -> None:
 
 def clean() -> None:
     header("Cleaning previous build")
-    for name in ("build", "dist", "_internal", "ConductorSBN"):
+    for name in ("build", "dist", "_internal", "ConductorSBN", "ConductorSBNDesktop"):
         p = ROOT / name
         if p.is_dir():
             _force_rmtree(p)
@@ -102,7 +102,7 @@ def clean() -> None:
 
 
 def build_exe() -> None:
-    header("Running PyInstaller")
+    header("Running PyInstaller — Desktop GUI")
     run([find_pyinstaller(), "--noconfirm", "conductor.spec"], cwd=ROOT)
     exe = ROOT / "dist" / "ConductorSBN" / "ConductorSBN.exe"
     if not exe.exists():
@@ -110,6 +110,31 @@ def build_exe() -> None:
         print("  Tip: set console=True in conductor.spec to see runtime errors.")
         sys.exit(1)
     print(f"\n  Built: dist/ConductorSBN/ConductorSBN.exe")
+
+
+def build_web_exe() -> None:
+    header("Running PyInstaller — Web GUI")
+    run([find_pyinstaller(), "--noconfirm", "conductor_web.spec"], cwd=ROOT)
+    exe = ROOT / "dist" / "ConductorSBNWeb" / "ConductorSBNWeb.exe"
+    if not exe.exists():
+        print(f"\n[ERROR] Web build seemed to succeed but exe not found: {exe}")
+        sys.exit(1)
+    print(f"\n  Built: dist/ConductorSBNWeb/ConductorSBNWeb.exe")
+
+
+def build_desktop_exe() -> None:
+    """Build the pywebview-based native desktop app (conductor_desktop.spec)."""
+    header("Running PyInstaller — Desktop GUI (pywebview)")
+    spec = ROOT / "conductor_desktop.spec"
+    if not spec.exists():
+        print(f"\n[ERROR] conductor_desktop.spec not found at {spec}")
+        sys.exit(1)
+    run([find_pyinstaller(), "--noconfirm", "conductor_desktop.spec"], cwd=ROOT)
+    exe = ROOT / "dist" / "ConductorSBNDesktop" / "ConductorSBNDesktop.exe"
+    if not exe.exists():
+        print(f"\n[ERROR] Desktop build seemed to succeed but exe not found: {exe}")
+        sys.exit(1)
+    print(f"\n  Built: dist/ConductorSBNDesktop/ConductorSBNDesktop.exe")
 
 
 def fetch_ffmpeg() -> None:
@@ -163,6 +188,14 @@ def main() -> None:
                         help="Skip zip archive creation")
     parser.add_argument("--dev",          action="store_true",
                         help="Relaxed checks — skip vc_redist requirement for installer")
+    parser.add_argument("--web",          action="store_true",
+                        help="Also build the Web GUI (ConductorSBNWeb.exe) via conductor_web.spec")
+    parser.add_argument("--web-only",     action="store_true",
+                        help="Build only the Web GUI — skip desktop GUI, python_env copy, ffmpeg")
+    parser.add_argument("--desktop",      action="store_true",
+                        help="Also build the pywebview Desktop GUI (ConductorSBNDesktop.exe) via conductor_desktop.spec")
+    parser.add_argument("--desktop-only", action="store_true",
+                        help="Build only the pywebview Desktop GUI — skip tkinter GUI, python_env copy, ffmpeg")
     args = parser.parse_args()
 
     header("ConductorSBN - Build")
@@ -171,8 +204,29 @@ def main() -> None:
     print(f"  Root:     {ROOT}")
 
     ensure_build_deps()
+
+    if args.web_only:
+        build_web_exe()
+        if not args.no_installer:
+            compile_installer(dev=args.dev)
+        header("Build complete (Web GUI only)")
+        print(f"  Web exe: dist/ConductorSBNWeb/ConductorSBNWeb.exe")
+        print()
+        return
+
+    if args.desktop_only:
+        build_desktop_exe()
+        header("Build complete (Desktop pywebview GUI only)")
+        print(f"  Desktop exe: dist/ConductorSBNDesktop/ConductorSBNDesktop.exe")
+        print()
+        return
+
     clean()
     build_exe()
+    if args.web:
+        build_web_exe()
+    if args.desktop:
+        build_desktop_exe()
     copy_python_env()
     fetch_ffmpeg()
 
@@ -189,6 +243,10 @@ def main() -> None:
         print(f"  Archive:   ConductorSBN.zip")
     if not args.no_installer:
         print(f"  Installer: installer/Output/ConductorSBN_Setup.exe")
+    if args.web:
+        print(f"  Web exe:     dist/ConductorSBNWeb/ConductorSBNWeb.exe")
+    if args.desktop:
+        print(f"  Desktop exe: dist/ConductorSBNDesktop/ConductorSBNDesktop.exe")
     print()
 
 
