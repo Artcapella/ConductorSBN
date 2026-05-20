@@ -54,6 +54,8 @@ import tempfile
 import threading
 from pathlib import Path
 
+from core.dependency_manager import get_bundled_ffmpeg
+
 
 def _separate_stems_subprocess(
     audio_path: str,
@@ -255,7 +257,6 @@ def download_audio(url: str, output_dir: str, verbose: bool = False) -> str:
         Path to the downloaded WAV file.
     """
     import yt_dlp
-    from core.dependency_manager import get_bundled_ffmpeg
 
     os.makedirs(output_dir, exist_ok=True)
 

@@ -58,7 +58,23 @@
       "Bash(Get-ChildItem \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\\\\assets\\\\textures\\\\icons\\\\tool.png\\\\icons\\\\ffffff\\\\transparent\\\\1x1\" -Recurse -Filter \"*.png\")",
       "Bash(Select-Object -ExpandProperty Name)",
       "Bash(Sort-Object)",
-      "Bash(Get-Unique)"
+      "Bash(Get-Unique)",
+      "Bash(python -m pytest tests/ -x -q)",
+      "Bash(git config *)",
+      "Bash(git add *)",
+      "Bash(git commit -m ' *)",
+      "Bash(python -c \"import ast, sys; ast.parse\\(open\\('build.py'\\).read\\(\\)\\); print\\('build.py syntax OK'\\)\")",
+      "Bash(python -c ' *)",
+      "Bash(python -m pytest tests/ -q)",
+      "Bash(grep -c \"get_bundled_ffmpeg\" \"C:/Program Files/ConductorSBN/_internal/core/dependency_manager.py\" 2>&1 && echo \"---source present---\" || echo \"---no .py file---\")",
+      "Read(//c/Program Files/ConductorSBN/_internal/core/**)",
+      "Read(//c/Program Files/ConductorSBN/**)",
+      "Bash(python -m PyInstaller.__main__ --version)",
+      "Bash(python -m pytest tests/test_yt_to_stems.py tests/test_dependency_manager.py tests/test_ffmpeg_path.py -q)",
+      "Bash(dir /s /b \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\\\\dist\\\\ConductorSBN\\\\_internal\\\\*dependency_manager*\")",
+      "Bash(dir /s /b \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\\\\dist\\\\ConductorSBN\\\\_internal\\\\*yt_to_stems*\")",
+      "Bash(python -m PyInstaller.utils.cliutils.archive_viewer dist/ConductorSBN/ConductorSBN.exe)",
+      "Bash(python -)"
     ],
     "additionalDirectories": [
       "c:\\Users\\cayde\\Desktop\\ConductorSBN"

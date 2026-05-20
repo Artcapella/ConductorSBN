@@ -267,7 +267,7 @@ class TestDownloadAudio:
                 return {"title": "track"}
 
         with patch.object(yt_dlp, "YoutubeDL", FakeYDL):
-            with patch("core.dependency_manager.get_bundled_ffmpeg",
+            with patch("core.yt_to_stems.get_bundled_ffmpeg",
                        return_value=(ffmpeg_exe, ffprobe_exe)):
                 download_audio("https://example.com/fake", str(tmp_path))
 
@@ -292,7 +292,7 @@ class TestDownloadAudio:
                 return {"title": "track"}
 
         with patch.object(yt_dlp, "YoutubeDL", FakeYDL):
-            with patch("core.dependency_manager.get_bundled_ffmpeg", return_value=None):
+            with patch("core.yt_to_stems.get_bundled_ffmpeg", return_value=None):
                 download_audio("https://example.com/fake", str(tmp_path))
 
         assert "ffmpeg_location" not in captured_opts
