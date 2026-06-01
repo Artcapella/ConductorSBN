@@ -169,17 +169,14 @@ class _EventBus:
     def publish(cls, event: str, data: dict) -> None:
         msg = _sse(event, data)
         with cls._lock:
-            dead = []
+            dead = set()
             for q in cls._subs:
                 try:
                     q.put_nowait(msg)
                 except queue.Full:
-                    dead.append(q)
-            for q in dead:
-                try:
-                    cls._subs.remove(q)
-                except ValueError:
-                    pass
+                    dead.add(q)
+            if dead:
+                cls._subs = [q for q in cls._subs if q not in dead]
 
     @classmethod
     def _ensure_started(cls) -> None:
@@ -593,15 +590,12 @@ _DEMUCS_MODELS = [
 def _model_cached(model_id: str) -> str:
     """Return 'cached', 'not_cached', or 'unknown'."""
     try:
-        from pathlib import Path as _P
-        import os
         cache_dirs = []
-        # HuggingFace cache
         hf = os.environ.get("HF_HOME") or os.environ.get("HUGGINGFACE_HUB_CACHE")
         if hf:
-            cache_dirs.append(_P(hf))
-        cache_dirs.append(_P.home() / ".cache" / "huggingface" / "hub")
-        cache_dirs.append(_P.home() / ".cache" / "torch" / "hub" / "checkpoints")
+            cache_dirs.append(Path(hf))
+        cache_dirs.append(Path.home() / ".cache" / "huggingface" / "hub")
+        cache_dirs.append(Path.home() / ".cache" / "torch" / "hub" / "checkpoints")
         for d in cache_dirs:
             if any(model_id in str(p) for p in d.rglob("*") if p.is_file()):
                 return "cached"

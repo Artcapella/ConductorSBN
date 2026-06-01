@@ -1,33 +1,45 @@
 bindings:
   a:
-    name: attack hit
     file: sword-clash-241729.mp3
+    name: attack hit
     volume: 0.6
-  c:
-    name: counterspell
-    file: counterspell.mp3
-    volume: 1.0
   b:
-    name: block
     file: block.wav
+    name: block
     volume: 0.9
-  e:
-    name: Explode
-    file: explode.wav
+  c:
+    file: counterspell.mp3
+    name: counterspell
     volume: 1.0
-  q:
-    name: obliterate
-    file: obliterate.wav
-    volume: 0.9
+  d:
+    file: light.mp3
+    name: divination
+    volume: 0.5
+  e:
+    file: explode.wav
+    name: Explode
+    volume: 1.0
   g:
-    name: gunshot
     file: gunshot.mp3
+    name: gunshot
+    volume: 0.9
+  q:
+    file: obliterate.wav
+    name: obliterate
     volume: 0.9
   u:
-    name: powerful spell
     file: powerful-spell.mp3
+    name: powerful spell
     volume: 0.9
-  d:
-    name: divination
-    file: light.mp3
+  v:
+    file: Implode
+    name: Implode
+    volume: 0.5
+  w:
+    file: impending
+    name: impending
+    volume: 0.5
+  x:
+    file: birds
+    name: birds
     volume: 0.5

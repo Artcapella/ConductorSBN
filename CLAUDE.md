@@ -77,10 +77,10 @@ All backends are lazy singletons — initialized on first use, silently unavaila
 - Lazy-imported to avoid matplotlib startup hang on Python 3.13
 
 ### Hotkey System
-- pynput runs on background thread, dispatches via:
-  1. `pywebview.evaluate_js()` (native window mode)
-  2. SSE `hotkey` event (browser mode)
-  3. Direct Python mixer API (fallback)
+- pynput runs on background thread with a **global** listener — captures keys even when another window has focus
+- `HotkeyBackend._dispatch` always calls the mixer directly in Python; SSE `hotkey` event is published after as a notification only
+- React must **not** re-execute the action from the SSE `hotkey` event — the 10 Hz `mixer` state SSE updates the UI
+- Browser mode (app window focused): `keydown` handler in `app.jsx` still handles Ctrl+key via `window.__conductorHotkey` → fetch
 - Fixed: Ctrl+1–9 (stem toggle), Ctrl+Space (panic), Ctrl+arrows (vol/intensity)
 - Configurable per-finger hotkeys in gesture config
 

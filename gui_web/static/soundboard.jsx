@@ -115,6 +115,7 @@ function Soundboard({ themeKey }) {
 
   // Drive waveform bars from real microphone (or show flat line)
   React.useEffect(() => {
+    if (!listening) return;
     const id = setInterval(() => {
       const analyser = analyserRef.current;
       if (analyser) {
@@ -127,7 +128,12 @@ function Soundboard({ themeKey }) {
       }
     }, 110);
     return () => clearInterval(id);
-  }, []);
+  }, [listening]);
+
+  const flashPad = (k) => {
+    setPressed(p => { const n = new Set(p); n.add(k); return n; });
+    setTimeout(() => setPressed(p => { const n = new Set(p); n.delete(k); return n; }), 220);
+  };
 
   // Web Speech API — keyword → pad trigger
   React.useEffect(() => {
@@ -146,8 +152,7 @@ function Soundboard({ themeKey }) {
       // Real pads first
       for (const [k, pad] of Object.entries(realPadsRef.current)) {
         if (pad?.name && t.includes(pad.name.toLowerCase())) {
-          setPressed(p => { const n = new Set(p); n.add(k); return n; });
-          setTimeout(() => setPressed(p => { const n = new Set(p); n.delete(k); return n; }), 220);
+          flashPad(k);
           fetch("/api/soundboard/trigger", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ key: k, name: pad.name }),
@@ -190,8 +195,7 @@ function Soundboard({ themeKey }) {
 
   const triggerPad = (k) => {
     if (!realPads[k]) return;
-    setPressed(p => { const n = new Set(p); n.add(k); return n; });
-    setTimeout(() => setPressed(p => { const n = new Set(p); n.delete(k); return n; }), 220);
+    flashPad(k);
     fetch("/api/soundboard/trigger", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

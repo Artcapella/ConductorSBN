@@ -154,15 +154,9 @@ function App() {
     }).catch(() => {});
 
     const es = new EventSource("/api/events");
-    es.addEventListener("hotkey", e => {
-      // In browser mode, the native keydown handler is the source of truth.
-      // Only use SSE for hotkeys when running inside PyWebView.
-      if (!window.pywebview) return;
-      try {
-        const d = JSON.parse(e.data);
-        window.__conductorHotkey?.(d.key);
-      } catch {}
-    });
+    // SSE "hotkey" events are informational only — the backend already executed
+    // the mixer action directly (so it fires even when this window is unfocused).
+    // Do not call toggleMute/etc. here; the "mixer" state event will update the UI.
     es.addEventListener("mixer", e => {
       try {
         const d = JSON.parse(e.data);

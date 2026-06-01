@@ -236,35 +236,6 @@ class RotationVolumeController:
         self._prev_angle = None  # Reset delta — avoids a jump on the next update frame
 
 
-class BPMFlickController:
-    """Detects an upward wrist flick to raise BPM by a fixed increment."""
-
-    def __init__(self, velocity_threshold: float = 0.08,
-                 bpm_increment: int = 5, cooldown_frames: int = 20):
-        self._prev_y: Optional[float] = None
-        self._cooldown = 0
-        self._velocity_threshold = velocity_threshold
-        self._bpm_increment = bpm_increment
-        self._cooldown_duration = cooldown_frames
-
-    def update(self, landmarks) -> int:
-        """Returns BPM delta to add (positive int) or 0 if no flick."""
-        if self._cooldown > 0:
-            self._cooldown -= 1
-            self._prev_y = landmarks[0].y
-            return 0
-        wrist_y = landmarks[0].y
-        if self._prev_y is None:
-            self._prev_y = wrist_y
-            return 0
-        velocity = self._prev_y - wrist_y  # positive = upward (y=0 is top)
-        self._prev_y = wrist_y
-        if velocity > self._velocity_threshold:
-            self._cooldown = self._cooldown_duration
-            return self._bpm_increment
-        return 0
-
-
 class FingerComboDebouncer:
     """Requires a finger combo to be held steadily for N frames before firing."""
 
@@ -564,7 +535,6 @@ class GestureDetector:
 
         # Continuous gesture controllers
         self._rotation_ctrl = RotationVolumeController()
-        # self._bpm_ctrl = BPMFlickController()  # BPM flick shelved
         # When > time.time(), rotation volume updates are suppressed so a
         # discrete fade gesture isn't immediately overridden by the next frame.
         self._volume_locked_until: float = 0.0
@@ -679,10 +649,6 @@ class GestureDetector:
                             if self.on_volume_change and time.time() >= self._volume_locked_until:
                                 self.on_volume_change(new_vol)
 
-                            # ── BPM upward flick — shelved ──
-                            # bpm_delta = self._bpm_ctrl.update(landmarks)
-                            # if bpm_delta and gesture == Gesture.NONE and self.on_bpm_up:
-                            #     self.on_bpm_up()
                         else:
                             # Key not held — reset rotation so it doesn't jump on next press
                             self._rotation_ctrl.reset()

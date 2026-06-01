@@ -604,26 +604,27 @@ class HotkeyBackend:
         try:
             return key.name.lower()
         except AttributeError:
-            return ""
+            pass
+        # Windows: digit keys report vk but char=None when Ctrl is held.
+        # VK 48-57 = main keyboard 0-9; VK 96-105 = numpad 0-9.
+        try:
+            vk = key.vk
+            if vk is not None:
+                if 48 <= vk <= 57:
+                    return chr(vk)      # chr(49)='1', chr(50)='2', …
+                if 96 <= vk <= 105:
+                    return str(vk - 96)
+        except AttributeError:
+            pass
+        return ""
 
     # ── dispatch logic ────────────────────────────────────────────────────────
 
     def _dispatch(self, key_str: str) -> None:
-        # Primary path: SSE callbacks.  server.py registers a callback that
-        # publishes a "hotkey" event; React handles it via es.addEventListener.
-        # In PyWebView mode the SSE listener is active and works even when the
-        # window is not focused (WebView2 does not throttle network events for
-        # background windows).  In browser mode the listener is suppressed and
-        # the browser-native keydown handler takes over instead.
-        if self.__class__._hotkey_cbs:
-            for cb in list(self.__class__._hotkey_cbs):
-                try:
-                    cb(key_str)
-                except Exception:
-                    pass
-            return  # React app handles the full toggle including API calls
-
-        # Fallback (no SSE subscribers — no pywebview): use Python mixer directly.
+        # Always handle mixer actions directly in Python so they fire even when
+        # another window has focus (WebView2 may suspend JS in background windows).
+        # SSE is fired afterwards so the UI can reflect the change on its next
+        # mixer-state poll; it must NOT re-execute the action.
 
         # 1. Gesture-config finger hotkeys (e.g. Ctrl+Q → bass toggle)
         for finger, hk in self._finger_hotkeys.items():
@@ -631,15 +632,16 @@ class HotkeyBackend:
                 stem_id = self._finger_stems.get(finger)
                 if stem_id:
                     self._toggle_stem(stem_id)
+                self._notify_sse(key_str)
                 return
 
         # 2. Pause hotkey from gesture config
         if self._pause_hotkey and key_str == self._pause_hotkey.lower():
             self._toggle_pause()
+            self._notify_sse(key_str)
             return
 
-        # 3. Forward to MixerKeyboardController:
-        #    Ctrl+1-9 → toggle stem by index
+        # 3. Ctrl+1-9 → toggle stem by index
         #    Ctrl+up/down/right/left/space → volume / intensity / panic
         ctrl = self._keyboard_ctrl()
         if ctrl:
@@ -647,6 +649,15 @@ class HotkeyBackend:
                 ctrl.handle_ctrl_key(key_str)
             except Exception as e:
                 print(f"[HotkeyBackend] handle_ctrl_key error: {e}")
+        self._notify_sse(key_str)
+
+    def _notify_sse(self, key_str: str) -> None:
+        """Fire SSE hotkey event so UI consumers know a key was pressed."""
+        for cb in list(self.__class__._hotkey_cbs):
+            try:
+                cb(key_str)
+            except Exception:
+                pass
 
     def _toggle_stem(self, stem_id: str) -> None:
         m = MixerBackend.get()
