@@ -91,7 +91,10 @@
       "Bash(python -m pip install pywebview --quiet)",
       "Bash(python -c \"import webview; print\\('pywebview', webview.__version__\\)\")",
       "Bash(python -c \"import webview; print\\('pywebview OK, guilib:', webview.guilib\\)\")",
-      "Bash(python -c \"import desktop_main; print\\('desktop_main imports OK'\\)\")"
+      "Bash(python -c \"import desktop_main; print\\('desktop_main imports OK'\\)\")",
+      "Bash(Get-ChildItem -Path \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\" -Force)",
+      "Bash(Select-Object Name, Mode, LastWriteTime)",
+      "Bash(Format-Table -AutoSize)"
     ],
     "additionalDirectories": [
       "c:\\Users\\cayde\\Desktop\\ConductorSBN"

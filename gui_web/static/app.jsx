@@ -154,6 +154,15 @@ function App() {
     }).catch(() => {});
 
     const es = new EventSource("/api/events");
+    es.addEventListener("hotkey", e => {
+      // In browser mode, the native keydown handler is the source of truth.
+      // Only use SSE for hotkeys when running inside PyWebView.
+      if (!window.pywebview) return;
+      try {
+        const d = JSON.parse(e.data);
+        window.__conductorHotkey?.(d.key);
+      } catch {}
+    });
     es.addEventListener("mixer", e => {
       try {
         const d = JSON.parse(e.data);
@@ -161,6 +170,7 @@ function App() {
         setMixerAvail(true);
         const stemKeys = Object.keys(d.stems || {});
         if (stemKeys.length) setLiveStems(new Set(stemKeys));
+        if (d.playing !== undefined) setPlaying(d.playing);
         setStemState(prev => {
           const next = { ...prev };
           Object.entries(d.stems || {}).forEach(([id, s]) => {
@@ -169,7 +179,13 @@ function App() {
                 ...next[id],
                 vol:   s.volume,
                 mute:  s.muted,
-                level: s.level  ?? next[id].level,
+                level: s.level ?? next[id].level,
+              };
+            } else {
+              // Stem from the backend not in STEM_DEFS (e.g. "other") — add it
+              next[id] = {
+                vol: s.volume ?? 0.5, mute: s.muted ?? false,
+                solo: false, level: s.level ?? 0, peak: 0, progress: 0,
               };
             }
           });
@@ -178,6 +194,40 @@ function App() {
       } catch {}
     });
     return () => es.close();
+  }, []);
+
+  // ── browser-native Ctrl+key hotkeys (browser mode only) ──
+  // In PyWebView mode pynput handles all Ctrl+keys globally via SSE, so we
+  // skip the in-browser handler to avoid double-firing when the window is focused.
+  useEffect(() => {
+    const handler = (e) => {
+      if (window.pywebview) return;
+      if (!e.ctrlKey) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const k = e.key;
+      if (/^[1-9]$/.test(k)) {
+        e.preventDefault();
+        window.__conductorHotkey && window.__conductorHotkey(k);
+      } else if (k === "ArrowUp") {
+        e.preventDefault();
+        window.__conductorHotkey && window.__conductorHotkey("up");
+      } else if (k === "ArrowDown") {
+        e.preventDefault();
+        window.__conductorHotkey && window.__conductorHotkey("down");
+      } else if (k === "ArrowRight") {
+        e.preventDefault();
+        window.__conductorHotkey && window.__conductorHotkey("right");
+      } else if (k === "ArrowLeft") {
+        e.preventDefault();
+        window.__conductorHotkey && window.__conductorHotkey("left");
+      } else if (k === " ") {
+        e.preventDefault();
+        window.__conductorHotkey && window.__conductorHotkey("space");
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
   }, []);
 
   // keep seekingRef in sync to avoid race in interval
@@ -296,9 +346,10 @@ function App() {
 
   const loadSong = (song) => {
     setCurrentSongId(song.id);
+    setPlaying(true);
     fetch("/api/mixer/load_path", {
       method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({path: song.path}),
+      body: JSON.stringify({path: song.path, autoplay: true}),
     }).catch(() => {});
   };
 
@@ -342,6 +393,25 @@ function App() {
   }, [stemState, master]);
   const masterPeak = useMemo(() => Math.min(1, masterLevel * 1.1), [masterLevel]);
 
+  // All stems to display: known STEM_DEFS matches first, then any unknown live stems
+  const visibleStems = useMemo(() => {
+    if (!liveStems) return STEM_DEFS;
+    const known = STEM_DEFS.filter(s => liveStems.has(s.id));
+    const knownIds = new Set(known.map(s => s.id));
+    const extra = [...liveStems]
+      .filter(id => !knownIds.has(id))
+      .sort()
+      .map(id => ({
+        id,
+        label: id.charAt(0).toUpperCase() + id.slice(1),
+        icon: id.charAt(0).toUpperCase(),
+        hue: 120,
+        vol: 0.5,
+        peak: 0.6,
+      }));
+    return [...known, ...extra];
+  }, [liveStems]);
+
   const navByGroup = useMemo(() => {
     const g = {};
     NAV.forEach(n => { (g[n.group] = g[n.group] || []).push(n); });
@@ -372,10 +442,7 @@ function App() {
   window.__conductorHotkey = (keyStr) => {
     if (/^[1-9]$/.test(keyStr)) {
       const idx = parseInt(keyStr, 10) - 1;
-      const visible = liveStems
-        ? STEM_DEFS.filter(s => liveStems.has(s.id))
-        : STEM_DEFS;
-      if (visible[idx]) toggleMute(visible[idx].id);
+      if (visibleStems[idx]) toggleMute(visibleStems[idx].id);
       return;
     }
     if (keyStr === "up")
@@ -649,7 +716,7 @@ function App() {
         <div className="rack">
           <div className="strips-frame">
             <CornerOrnament ornament={theme.ornament} />
-            {STEM_DEFS.filter(stem => !liveStems || liveStems.has(stem.id)).map(stem => {
+            {visibleStems.map(stem => {
               const s = stemState[stem.id];
               if (!s) return null;
               return (

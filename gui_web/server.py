@@ -32,11 +32,13 @@ if getattr(sys, "frozen", False):
     DATA_DIR = Path.home() / "ConductorSBN"
     # Installer places core\ one level up from the web\ subdir ({app}\core\)
     CORE_DIR = ROOT.parent / "core"
+    _SCENES_LIB_DIR = ROOT.parent / "assets" / "music" / "scenes"
 else:
     STATIC_DIR = Path(__file__).parent / "static"
     ROOT = Path(__file__).parent.parent.resolve()
     DATA_DIR = ROOT
     CORE_DIR = ROOT / "core"
+    _SCENES_LIB_DIR = ROOT / "assets" / "music" / "scenes"
 
 STEMS_OUTPUT = DATA_DIR / "stems_output"
 
@@ -193,6 +195,14 @@ class _EventBus:
                     "gesture_event",
                     ev if isinstance(ev, dict) else {"gesture": str(ev)},
                 )
+            )
+        except Exception:
+            pass
+        # Register hotkey event callback (fires on each dispatched hotkey)
+        try:
+            from gui_web.backend import HotkeyBackend
+            HotkeyBackend.add_hotkey_cb(
+                lambda key: cls.publish("hotkey", {"key": key})
             )
         except Exception:
             pass
@@ -678,7 +688,9 @@ def setup_status():
         from core.dependency_manager import (
             STEMS_DEPS, FFMPEG_DEP, is_importable, has_ffmpeg,
             has_system_ffmpeg, get_bundled_ffmpeg,
+            ensure_user_packages_on_path,
         )
+        ensure_user_packages_on_path()
         from core.asset_manager import APP_ASSETS, is_asset_present
 
         packages = []
@@ -1488,36 +1500,35 @@ def _save_motifs(motifs: list) -> None:
 
 
 def _get_motif_scenes() -> list:
-    """Scan stems_output/ for scene directories that contain audio stems."""
-    scenes = []
-    if not STEMS_OUTPUT.exists():
-        return scenes
-    for scene_dir in sorted(STEMS_OUTPUT.iterdir()):
-        if not scene_dir.is_dir():
+    """Scan library and stems_output/ for scene directories that have scene.json.
+    Only scene.json-backed scenes are included because add_extra_stem requires it."""
+    seen: set = set()
+    scenes: list = []
+    for base_dir in (_SCENES_LIB_DIR, STEMS_OUTPUT):
+        if not base_dir.exists():
             continue
-        stems: list[str] = []
-        name = scene_dir.name.replace("_", " ").title()
-        scene_json = scene_dir / "scene.json"
-        if scene_json.exists():
+        for scene_dir in sorted(base_dir.iterdir()):
+            if not scene_dir.is_dir():
+                continue
+            scene_json = scene_dir / "scene.json"
+            if not scene_json.exists():
+                continue
+            if scene_dir.name in seen:
+                continue
+            seen.add(scene_dir.name)
             try:
                 data = json.loads(scene_json.read_text(encoding="utf-8"))
                 stems = list(data.get("stems", {}).keys())
-                name = data.get("name", name)
+                name = data.get("name", scene_dir.name.replace("_", " ").title())
+                if stems:
+                    scenes.append({
+                        "id":    scene_dir.name,
+                        "name":  name,
+                        "path":  str(scene_dir),
+                        "stems": stems,
+                    })
             except Exception:
                 pass
-        if not stems:
-            stems = sorted(
-                f.stem for f in scene_dir.iterdir()
-                if f.suffix in (".wav", ".flac", ".mp3", ".ogg")
-                and not f.stem.startswith(".")
-            )
-        if stems:
-            scenes.append({
-                "id":    scene_dir.name,
-                "name":  name,
-                "path":  str(scene_dir),
-                "stems": stems,
-            })
     return scenes
 
 
@@ -1658,8 +1669,16 @@ def mixer_load_path():
     path = (body.get("path") or "").strip()
     if not path or not Path(path).is_dir():
         return jsonify({"error": "invalid path"}), 400
+    autoplay = bool(body.get("autoplay", False))
+    def _load_task():
+        m.load_scene(path)
+        if autoplay:
+            try:
+                m.start()
+            except Exception:
+                pass
     try:
-        threading.Thread(target=m.load_scene, args=(path,), daemon=True).start()
+        threading.Thread(target=_load_task, daemon=True).start()
         return jsonify({"status": "loading", "path": path})
     except Exception as e:
         return jsonify({"error": str(e)}), 500

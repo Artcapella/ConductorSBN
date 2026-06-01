@@ -45,6 +45,15 @@ def main() -> None:
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
 
+    # Mirror what the desktop GUI does at startup: put ~/.conductorsbn/packages/
+    # on sys.path so is_importable() sees user-installed packages (torch, demucs, etc.)
+    # and register static-ffmpeg's binary on PATH if present.
+    try:
+        from core.dependency_manager import ensure_static_ffmpeg
+        ensure_static_ffmpeg()
+    except Exception:
+        pass
+
     port = _find_free_port()
     url = f"http://127.0.0.1:{port}"
 

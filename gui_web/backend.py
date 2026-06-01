@@ -540,6 +540,11 @@ class HotkeyBackend:
 
     _instance: Optional["HotkeyBackend"] = None
     _class_lock = threading.Lock()
+    _hotkey_cbs: list = []
+
+    @classmethod
+    def add_hotkey_cb(cls, cb) -> None:
+        cls._hotkey_cbs.append(cb)
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -604,29 +609,21 @@ class HotkeyBackend:
     # ── dispatch logic ────────────────────────────────────────────────────────
 
     def _dispatch(self, key_str: str) -> None:
-        # Primary path: invoke window.__conductorHotkey(keyStr) in the React
-        # app via pywebview's evaluate_js.  This works regardless of whether
-        # the Python mixer backend is available and keeps all UI state in sync.
-        try:
-            import json as _json
-            import webview as _wv
-            wins = list(getattr(_wv, "windows", []))
-            if wins:
-                js = (
-                    f'typeof window.__conductorHotkey==="function"'
-                    f'&&window.__conductorHotkey({_json.dumps(key_str)})'
-                )
-                for win in wins:
-                    try:
-                        win.evaluate_js(js)
-                    except Exception:
-                        pass
-                return
-        except ImportError:
-            pass
+        # Primary path: SSE callbacks.  server.py registers a callback that
+        # publishes a "hotkey" event; React handles it via es.addEventListener.
+        # In PyWebView mode the SSE listener is active and works even when the
+        # window is not focused (WebView2 does not throttle network events for
+        # background windows).  In browser mode the listener is suppressed and
+        # the browser-native keydown handler takes over instead.
+        if self.__class__._hotkey_cbs:
+            for cb in list(self.__class__._hotkey_cbs):
+                try:
+                    cb(key_str)
+                except Exception:
+                    pass
+            return  # React app handles the full toggle including API calls
 
-        # Fallback (browser / web_main.py mode — no pywebview): use the Python
-        # mixer directly.
+        # Fallback (no SSE subscribers — no pywebview): use Python mixer directly.
 
         # 1. Gesture-config finger hotkeys (e.g. Ctrl+Q → bass toggle)
         for finger, hk in self._finger_hotkeys.items():

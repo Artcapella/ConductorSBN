@@ -155,18 +155,6 @@ function Soundboard({ themeKey }) {
           return;
         }
       }
-      // Fallback to demo bank
-      for (const [k, slot] of Object.entries(SB_BANK)) {
-        if (slot?.name && t.includes(slot.name.toLowerCase())) {
-          setPressed(p => { const n = new Set(p); n.add(k); return n; });
-          setTimeout(() => setPressed(p => { const n = new Set(p); n.delete(k); return n; }), 220);
-          fetch("/api/soundboard/trigger", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ key: k, name: slot.name }),
-          }).catch(() => {});
-          return;
-        }
-      }
     };
 
     recog.onresult = (event) => {
@@ -192,7 +180,7 @@ function Soundboard({ themeKey }) {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
       }
       const k = e.key.toUpperCase();
-      if ((SB_BANK[k] || realPads[k]) && !pressed.has(k)) {
+      if (realPads[k] && !pressed.has(k)) {
         triggerPad(k);
       }
     };
@@ -201,17 +189,14 @@ function Soundboard({ themeKey }) {
   }, [hotkeyAlt, pressed, realPads]);
 
   const triggerPad = (k) => {
-    if (!SB_BANK[k] && !realPads[k]) return;
+    if (!realPads[k]) return;
     setPressed(p => { const n = new Set(p); n.add(k); return n; });
     setTimeout(() => setPressed(p => { const n = new Set(p); n.delete(k); return n; }), 220);
-    const name = realPads[k]?.name || SB_BANK[k]?.name;
-    if (name) {
-      fetch("/api/soundboard/trigger", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: k, name }),
-      }).catch(() => {});
-    }
+    fetch("/api/soundboard/trigger", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: k, name: realPads[k].name }),
+    }).catch(() => {});
   };
 
   const savePad = (key, name, file, volume) => {
@@ -243,7 +228,7 @@ function Soundboard({ themeKey }) {
     const existing = realPads[key];
     setEditModal({
       key,
-      name:   existing?.name   || SB_BANK[key]?.name || key,
+      name:   existing?.name   || "",
       file:   existing?.file   || "",
       volume: existing?.volume ?? 0.5,
       isNew:  !existing,
@@ -251,14 +236,13 @@ function Soundboard({ themeKey }) {
   };
 
   const card = (k) => {
-    const slot    = SB_BANK[k];
-    const real    = realPads[k];
-    const cat     = slot ? SB_CATEGORIES[slot.cat] : null;
+    const real      = realPads[k];
+    const slot      = SB_BANK[k]; // colour hint only — not shown unless pad is configured
+    const cat       = real && slot ? SB_CATEGORIES[slot.cat] : null;
     const isPressed = pressed.has(k);
-    const hasSound  = !!(slot || real);
     const hasFile   = !!(real?.file);
-    const displayName = real ? real.name : (slot ? slot.name : "Empty");
-    const cls = `sb-card ${hasSound ? "" : "empty"} ${isPressed ? "pressed" : ""}`;
+    const displayName = real ? real.name : "Empty";
+    const cls = `sb-card ${real ? "" : "empty"} ${isPressed ? "pressed" : ""}`;
     return (
       <div key={k} className={cls}
         style={{ "--card-hue": cat ? cat.hue : 0 }}
@@ -267,12 +251,10 @@ function Soundboard({ themeKey }) {
         <div className="sb-flash" />
         <div className="sb-key">{k}</div>
         <div className="sb-label">{displayName}</div>
-        {hasSound && (
+        {real && (
           <div className="sb-actions" onClick={e => e.stopPropagation()}>
             <span title="Edit" onClick={() => openEditModal(k)}>✎</span>
-            {real && (
-              <span title="Remove" onClick={() => deletePad(k)}>✕</span>
-            )}
+            <span title="Remove" onClick={() => deletePad(k)}>✕</span>
           </div>
         )}
       </div>

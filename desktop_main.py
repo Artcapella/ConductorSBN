@@ -123,6 +123,12 @@ def main() -> None:
     port = _find_free_port()
     url = f"http://127.0.0.1:{port}"
 
+    try:
+        from core.dependency_manager import ensure_static_ffmpeg
+        ensure_static_ffmpeg()
+    except Exception:
+        pass
+
     print("=" * 56)
     print("  ConductorSBN  ·  Desktop (pywebview)  ·  v2.0")
     print("=" * 56)
