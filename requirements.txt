@@ -21,6 +21,10 @@ scipy>=1.10.0
 # Feature: Spotify (optional — only needed for Spotify integration)
 # spotipy>=2.23.0
 
+# Discord voice integration
+discord.py[voice]>=2.4
+soxr>=0.3
+
 # Web GUI (browser-based interface)
 flask>=3.0.0
 

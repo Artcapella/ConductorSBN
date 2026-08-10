@@ -17,6 +17,7 @@ const NAV = [
   { id: "voicefx",    label: "Voice FX",          primary: false, group: "OUTPUT" },
   { id: "mixer",      label: "Mixer",             primary: true,  group: "OUTPUT" },
   { id: "music",      label: "Background Music",  primary: false, group: "OUTPUT" },
+  { id: "discord",    label: "Discord Voice",     primary: false, group: "OUTPUT" },
   { id: "yt",         label: "YT → Stems",        primary: false, group: "TOOLS" },
   { id: "setup",      label: "Setup",             primary: false, group: "TOOLS" },
 ];
@@ -532,6 +533,7 @@ function App() {
       {active === "music" && <Music themeKey={themeKey} />}
       {active === "yt" && <YT themeKey={themeKey} />}
       {active === "setup" && <Setup themeKey={themeKey} />}
+      {active === "discord" && <Discord themeKey={themeKey} />}
       {active === "mixer" && (
       <div className="content">
 

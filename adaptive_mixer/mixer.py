@@ -5,6 +5,7 @@ Opens a sounddevice OutputStream with a callback that reads from StemPlayers,
 applies effects, and outputs to hardware.
 """
 
+import collections
 import numpy as np
 import sounddevice as sd
 import json
@@ -56,6 +57,10 @@ class AdaptiveMixer:
 
         self._stem_effects: dict = {}
         self._pending_actions: list = []
+
+        # Discord output tap — O(1) append/drop, off by default
+        self._tap_enabled: bool = False
+        self._tap_deque: collections.deque = collections.deque(maxlen=32)
 
     # ── Scene Loading ──────────────────────────────────────────────
 
@@ -303,6 +308,13 @@ class AdaptiveMixer:
                 mix = mix_t.T
 
             np.clip(mix, -1.0, 1.0, out=mix)
+
+            if self._tap_enabled:
+                try:
+                    self._tap_deque.append(mix.copy())
+                except Exception:
+                    pass
+
             outdata[:] = mix
 
         except Exception as e:
@@ -434,6 +446,23 @@ class AdaptiveMixer:
 
     def get_stem_names(self) -> list:
         return list(self._stems.keys())
+
+    # ── Discord tap ────────────────────────────────────────────────
+
+    def enable_discord_tap(self) -> None:
+        self._tap_deque.clear()
+        self._tap_enabled = True
+
+    def disable_discord_tap(self) -> None:
+        self._tap_enabled = False
+        self._tap_deque.clear()
+
+    def pull_tap(self) -> Optional[np.ndarray]:
+        """Return the oldest queued block (frames, 2) float32, or None if empty."""
+        try:
+            return self._tap_deque.popleft()
+        except IndexError:
+            return None
 
     # ── Cleanup ────────────────────────────────────────────────────
 

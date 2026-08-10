@@ -8,6 +8,7 @@ in this file blocks at import time.
 
 from __future__ import annotations
 
+import os
 import sys
 import threading
 from pathlib import Path
@@ -722,3 +723,359 @@ class HotkeyBackend:
                 except Exception as e:
                     print(f"[HotkeyBackend] init failed: {e}")
         return cls._instance
+
+
+# ---------------------------------------------------------------------------
+# Discord bot backend
+# ---------------------------------------------------------------------------
+
+class DiscordBackend:
+    """
+    Manages a discord.py bot that streams AdaptiveMixer output into a voice channel.
+
+    All public methods are Flask-thread-safe.  Async work is marshalled onto a
+    dedicated event-loop thread via asyncio.run_coroutine_threadsafe so Flask
+    threads never touch discord.py objects directly.
+    """
+
+    _avail: Optional[bool] = None
+    _lock = threading.Lock()
+
+    # Runtime state — mutations happen on the bot loop thread or under _lock
+    _client       = None   # discord.Client
+    _loop         = None   # asyncio event loop (running in _thread)
+    _thread       = None   # daemon thread that hosts the loop
+    _voice_client = None   # discord.VoiceClient (set after join)
+    _bridge       = None   # DiscordBridge instance
+    _feeder       = None   # daemon thread: tap → bridge
+    _token: Optional[str] = None
+    _status: str  = "disconnected"
+    _guild_id: Optional[int]   = None
+    _channel_id: Optional[int] = None
+    _error_msg: str = ""
+
+    _TOKEN_FILE = Path.home() / "ConductorSBN" / "discord_token.txt"
+
+    # ── Availability ──────────────────────────────────────────────────────────
+
+    @classmethod
+    def available(cls) -> bool:
+        if cls._avail is None:
+            try:
+                import discord  # noqa: F401
+                import nacl     # noqa: F401
+                import soxr     # noqa: F401
+                cls._avail = True
+            except ImportError:
+                cls._avail = False
+        return bool(cls._avail)
+
+    # ── Event loop ────────────────────────────────────────────────────────────
+
+    @classmethod
+    def _ensure_loop(cls) -> None:
+        if cls._loop is not None:
+            return
+        import asyncio
+        cls._loop = asyncio.new_event_loop()
+        cls._thread = threading.Thread(
+            target=cls._loop.run_forever,
+            name="discord-bot-loop",
+            daemon=True,
+        )
+        cls._thread.start()
+
+    @classmethod
+    def _run(cls, coro, timeout: float = 30):
+        """Schedule coro on the bot loop and block the calling thread until done."""
+        import asyncio
+        cls._ensure_loop()
+        return asyncio.run_coroutine_threadsafe(coro, cls._loop).result(timeout=timeout)
+
+    @classmethod
+    def _schedule(cls, coro) -> None:
+        """Fire-and-forget: schedule coro on the bot loop without waiting."""
+        import asyncio
+        cls._ensure_loop()
+        asyncio.run_coroutine_threadsafe(coro, cls._loop)
+
+    # ── Opus loading ──────────────────────────────────────────────────────────
+
+    @classmethod
+    def _ensure_opus(cls) -> None:
+        import discord
+        if discord.opus.is_loaded():
+            return
+        # 1. discord.py built-in search (works if opus is on PATH / system libs)
+        try:
+            discord.opus._load_default()
+            if discord.opus.is_loaded():
+                return
+        except Exception:
+            pass
+        # 2. Project libs/ directory
+        local = ROOT / "libs" / "libopus.x64.dll"
+        if local.exists():
+            discord.opus.load_opus(str(local))
+            if discord.opus.is_loaded():
+                return
+        raise RuntimeError(
+            "libopus not found. Run setup_discord.py or place libopus.x64.dll "
+            f"in {ROOT / 'libs'}"
+        )
+
+    # ── Public API ────────────────────────────────────────────────────────────
+
+    @classmethod
+    def connect(cls, token: Optional[str] = None) -> dict:
+        if not cls.available():
+            return {"error": "discord.py, PyNaCl, or soxr not installed"}
+
+        # Token resolution: argument → saved file → env var
+        if token:
+            cls._token = token.strip()
+            try:
+                cls._TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+                cls._TOKEN_FILE.write_text(cls._token, encoding="utf-8")
+            except Exception:
+                pass
+        elif cls._TOKEN_FILE.exists():
+            try:
+                cls._token = cls._TOKEN_FILE.read_text(encoding="utf-8").strip()
+            except Exception:
+                pass
+        if not cls._token:
+            cls._token = os.environ.get("DISCORD_BOT_TOKEN", "")
+        if not cls._token:
+            return {"error": "No token provided"}
+
+        try:
+            cls._ensure_opus()
+        except RuntimeError as e:
+            return {"error": str(e)}
+
+        with cls._lock:
+            cls._status = "connecting"
+            cls._error_msg = ""
+
+        try:
+            cls._run(cls._async_connect(), timeout=15)
+        except Exception as e:
+            cls._status = "error"
+            cls._error_msg = str(e)
+            return {"error": str(e)}
+
+        return cls.state()
+
+    @classmethod
+    async def _async_connect(cls) -> None:
+        import asyncio
+        import discord
+
+        if cls._client is not None:
+            try:
+                await cls._client.close()
+            except Exception:
+                pass
+            cls._client = None
+
+        intents = discord.Intents.default()
+        cls._client = discord.Client(intents=intents)
+
+        ready_evt = asyncio.Event()
+
+        @cls._client.event
+        async def on_ready():  # noqa: F811
+            ready_evt.set()
+
+        # client.start() runs until the client is closed — launch as background task
+        asyncio.ensure_future(cls._client.start(cls._token))
+
+        try:
+            await asyncio.wait_for(ready_evt.wait(), timeout=12)
+        except asyncio.TimeoutError:
+            raise RuntimeError("Bot login timed out after 12 s")
+
+        cls._status = "connected"
+
+    @classmethod
+    def list_targets(cls) -> dict:
+        if cls._client is None or not cls._client.is_ready():
+            return {"error": "Not connected", "guilds": []}
+        try:
+            return cls._run(cls._async_list_targets())
+        except Exception as e:
+            return {"error": str(e), "guilds": []}
+
+    @classmethod
+    async def _async_list_targets(cls) -> dict:
+        import discord
+        guilds = []
+        for guild in cls._client.guilds:
+            me = guild.me
+            channels = [
+                {"id": str(ch.id), "name": ch.name}
+                for ch in guild.channels
+                if isinstance(ch, discord.VoiceChannel)
+                and (me is None or (
+                    ch.permissions_for(me).connect
+                    and ch.permissions_for(me).speak
+                ))
+            ]
+            guilds.append({"id": str(guild.id), "name": guild.name, "channels": channels})
+        return {"guilds": guilds}
+
+    @classmethod
+    def join(cls, guild_id: int, channel_id: int) -> dict:
+        if not cls.available():
+            return {"error": "discord.py not available"}
+        if cls._client is None or not cls._client.is_ready():
+            return {"error": "Bot not connected — connect first"}
+        try:
+            return cls._run(cls._async_join(guild_id, channel_id), timeout=20)
+        except Exception as e:
+            cls._status = "error"
+            cls._error_msg = str(e)
+            return {"error": str(e)}
+
+    @classmethod
+    async def _async_join(cls, guild_id: int, channel_id: int) -> dict:
+        import discord
+        await cls._async_leave_inner()
+
+        channel = cls._client.get_channel(channel_id)
+        if channel is None:
+            raise RuntimeError(
+                f"Channel {channel_id} not found — bot may not be in that server"
+            )
+        if not isinstance(channel, discord.VoiceChannel):
+            raise RuntimeError(f"Channel {channel_id} is not a voice channel")
+
+        cls._voice_client = await channel.connect()
+        cls._guild_id = guild_id
+        cls._channel_id = channel_id
+        cls._status = "joined"
+
+        cls._start_playback()
+        return cls.state()
+
+    @classmethod
+    def _start_playback(cls) -> None:
+        """Enable tap, start feeder thread, begin playing into the voice channel."""
+        from gui_web.discord_bridge import DiscordBridge, MixerAudioSource
+
+        mixer = MixerBackend.get()
+        if mixer is None:
+            print("[DiscordBackend] Mixer unavailable — joined without audio tap")
+            return
+
+        cls._bridge = DiscordBridge()
+        mixer.enable_discord_tap()
+
+        def _feeder() -> None:
+            import time
+            while (
+                cls._status in ("joined", "playing")
+                and cls._bridge is not None
+                and not cls._bridge._closed
+            ):
+                block = mixer.pull_tap()
+                if block is not None:
+                    cls._bridge.push(block)
+                else:
+                    time.sleep(0.002)  # 2 ms back-off when tap is empty
+
+        cls._feeder = threading.Thread(
+            target=_feeder, name="discord-tap-feeder", daemon=True
+        )
+        cls._feeder.start()
+
+        source = MixerAudioSource(cls._bridge)
+        cls._voice_client.play(source, after=cls._on_playback_end)
+        cls._status = "playing"
+
+    @classmethod
+    def _on_playback_end(cls, error) -> None:
+        if error and cls._status == "playing":
+            print(f"[DiscordBackend] Playback stopped: {error}")
+            cls._status = "error"
+            cls._error_msg = str(error)
+
+    @classmethod
+    def leave(cls) -> dict:
+        if not cls.available():
+            return {"error": "discord.py not available"}
+        try:
+            return cls._run(cls._async_leave_inner(), timeout=10)
+        except Exception as e:
+            return {"error": str(e)}
+
+    @classmethod
+    async def _async_leave_inner(cls) -> dict:
+        mixer = MixerBackend.get()
+        if mixer is not None:
+            mixer.disable_discord_tap()
+
+        if cls._bridge is not None:
+            cls._bridge.close()
+            cls._bridge = None
+
+        if cls._voice_client is not None:
+            if cls._voice_client.is_playing():
+                cls._voice_client.stop()
+            try:
+                await cls._voice_client.disconnect()
+            except Exception as e:
+                print(f"[DiscordBackend] disconnect error: {e}")
+            cls._voice_client = None
+
+        cls._guild_id   = None
+        cls._channel_id = None
+        cls._status = (
+            "connected"
+            if (cls._client and cls._client.is_ready())
+            else "disconnected"
+        )
+        return cls.state()
+
+    @classmethod
+    def shutdown(cls) -> None:
+        try:
+            cls._run(cls._async_shutdown(), timeout=10)
+        except Exception:
+            pass
+
+    @classmethod
+    async def _async_shutdown(cls) -> None:
+        await cls._async_leave_inner()
+        if cls._client is not None:
+            await cls._client.close()
+            cls._client = None
+        cls._status = "disconnected"
+
+    @classmethod
+    def state(cls) -> dict:
+        latency = 0.0
+        vc = cls._voice_client
+        if vc is not None:
+            try:
+                latency = vc.latency * 1000
+            except Exception:
+                pass
+        bot_user = None
+        if cls._client is not None:
+            try:
+                if cls._client.is_ready():
+                    bot_user = str(cls._client.user)
+            except Exception:
+                pass
+        return {
+            "available":  cls.available(),
+            "status":     cls._status,
+            "bot_user":   bot_user,
+            "guild_id":   str(cls._guild_id)   if cls._guild_id   else None,
+            "channel_id": str(cls._channel_id) if cls._channel_id else None,
+            "latency_ms": round(latency, 1),
+            "error":      cls._error_msg,
+            "token_saved": cls._TOKEN_FILE.exists(),
+        }

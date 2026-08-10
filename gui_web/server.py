@@ -208,7 +208,10 @@ class _EventBus:
     @classmethod
     def _sampler(cls) -> None:
         """Poll all backend states every 100ms and publish to subscribers."""
-        from gui_web.backend import MixerBackend, VoiceFXBackend, GestureBackend, MusicBackend
+        from gui_web.backend import (
+            MixerBackend, VoiceFXBackend, GestureBackend, MusicBackend,
+            DiscordBackend,
+        )
         while True:
             time.sleep(0.1)
             try:
@@ -225,6 +228,10 @@ class _EventBus:
                 pass
             try:
                 cls.publish("music", MusicBackend.state())
+            except Exception:
+                pass
+            try:
+                cls.publish("discord", DiscordBackend.state())
             except Exception:
                 pass
 
@@ -1878,6 +1885,49 @@ def soundboard_pad_delete(key: str):
             yaml.safe_dump(cfg, f, default_flow_style=False, allow_unicode=True)
         SoundBackend._sb_cfg = None
     return jsonify({"status": "ok", "key": key})
+
+
+# ---------------------------------------------------------------------------
+# Discord voice integration routes
+# ---------------------------------------------------------------------------
+
+@app.route("/api/discord/status")
+def discord_status():
+    from gui_web.backend import DiscordBackend
+    return jsonify(DiscordBackend.state())
+
+
+@app.route("/api/discord/targets")
+def discord_targets():
+    from gui_web.backend import DiscordBackend
+    return jsonify(DiscordBackend.list_targets())
+
+
+@app.route("/api/discord/connect", methods=["POST"])
+def discord_connect():
+    from gui_web.backend import DiscordBackend
+    data = request.get_json(silent=True) or {}
+    return jsonify(DiscordBackend.connect(token=data.get("token") or None))
+
+
+@app.route("/api/discord/join", methods=["POST"])
+def discord_join():
+    from gui_web.backend import DiscordBackend
+    data = request.get_json(silent=True) or {}
+    try:
+        guild_id   = int(data.get("guild_id",   0))
+        channel_id = int(data.get("channel_id", 0))
+    except (TypeError, ValueError):
+        return jsonify({"error": "guild_id and channel_id must be integers"}), 400
+    if not guild_id or not channel_id:
+        return jsonify({"error": "guild_id and channel_id are required"}), 400
+    return jsonify(DiscordBackend.join(guild_id, channel_id))
+
+
+@app.route("/api/discord/leave", methods=["POST"])
+def discord_leave():
+    from gui_web.backend import DiscordBackend
+    return jsonify(DiscordBackend.leave())
 
 
 # ── Start global hotkey listener when server module loads ─────────────────────
