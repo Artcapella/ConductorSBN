@@ -26,6 +26,7 @@ from tkinter import filedialog
 
 import customtkinter as ctk
 import yaml
+from core.portable_paths import to_portable
 from gui.theme_manager import get_theme_manager
 
 
@@ -55,7 +56,7 @@ def _load_library_path() -> str:
 def _save_library_path(path: str):
     try:
         with open(MIXER_CONFIG_PATH, "w") as f:
-            yaml.dump({"library_path": path}, f, default_flow_style=False)
+            yaml.dump({"library_path": to_portable(path)}, f, default_flow_style=False)
     except Exception as e:
         print(f"[MixerView] Could not save library path: {e}")
 
@@ -892,7 +893,7 @@ class AdaptiveMixerView(ctk.CTkFrame):
         def _pick(scene_entry, stem_id, dialog):
             entry = {
                 "scene_id": scene_entry["id"],
-                "scene_dir": scene_entry["path"],
+                "scene_dir": to_portable(scene_entry["path"]),
                 "scene_name": scene_entry["name"],
                 "stem_id": stem_id,
             }

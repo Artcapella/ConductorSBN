@@ -1581,12 +1581,28 @@ def music_unbind(key: str):
 _MOTIF_CONFIG_PATH = DATA_DIR / "config" / "motif_stems.yaml"
 
 
+def _resolve_scene_dir(motif: dict) -> str:
+    """Absolute scene folder for a saved motif. If the saved path does not exist
+    (e.g. it was saved on another PC), find the scene by id in the libraries."""
+    from core.portable_paths import from_portable
+    saved = from_portable(motif.get("scene_dir") or "", DATA_DIR)
+    if saved and Path(saved).is_dir():
+        return saved
+    scene_id = motif.get("scene_id") or ""
+    if scene_id:
+        for base_dir in (_SCENES_LIB_DIR, STEMS_OUTPUT):
+            if (base_dir / scene_id / "scene.json").exists():
+                return str(base_dir / scene_id)
+    return saved
+
+
 def _load_motifs() -> list:
     try:
         import yaml
         if _MOTIF_CONFIG_PATH.exists():
             data = yaml.safe_load(_MOTIF_CONFIG_PATH.read_text(encoding="utf-8")) or {}
-            return data.get("motif_stems", [])
+            return [{**m, "scene_dir": _resolve_scene_dir(m)}
+                    for m in data.get("motif_stems") or []]
     except Exception:
         pass
     return []
@@ -1594,6 +1610,9 @@ def _load_motifs() -> list:
 
 def _save_motifs(motifs: list) -> None:
     import yaml
+    from core.portable_paths import to_portable
+    motifs = [{**m, "scene_dir": to_portable(m.get("scene_dir") or "", DATA_DIR)}
+              for m in motifs]
     _MOTIF_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(str(_MOTIF_CONFIG_PATH), "w", encoding="utf-8") as f:
         yaml.safe_dump({"motif_stems": motifs}, f, default_flow_style=False, allow_unicode=True)
@@ -1721,6 +1740,7 @@ def mixer_extra_stem_remove(key: str):
 # ── Song / stems directory browsing ──────────────────────────────────────────
 
 _stems_root: str = str(STEMS_OUTPUT)
+_STEM_EXTENSIONS = {".wav", ".flac", ".ogg"}
 
 
 def _list_songs(root_path: str) -> list[dict]:
@@ -1731,14 +1751,15 @@ def _list_songs(root_path: str) -> list[dict]:
     for d in sorted(root.iterdir()):
         if not d.is_dir():
             continue
-        wavs = sorted(d.glob("*.wav"))
-        if not wavs:
+        stems = sorted({f.stem for f in d.iterdir()
+                        if f.suffix.lower() in _STEM_EXTENSIONS})
+        if not stems:
             continue
         songs.append({
             "id":    d.name,
             "name":  d.name.replace("_", " "),
             "path":  str(d),
-            "stems": [w.stem for w in wavs],
+            "stems": stems,
         })
     return songs
 

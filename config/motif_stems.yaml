@@ -1,13 +1,11 @@
 motif_stems:
 - display_name: DelilahPiano
-  scene_dir: C:\Users\cayde\Desktop\ConductorSBN\assets\music\scenes\Taylor Swift
-    - I Forgot That You Existed _Instrumental_
+  scene_dir: assets/music/scenes/Taylor Swift - I Forgot That You Existed _Instrumental_
   scene_id: Taylor Swift - I Forgot That You Existed _Instrumental_
   scene_name: 'Taylor Swift - I Forgot That You Existed  Instrumental '
   stem_id: piano
 - display_name: AralynnDrums
-  scene_dir: C:\Users\cayde\Desktop\ConductorSBN\assets\music\scenes\Tessa Violet
-    - _BAD BITCH_ _Official Audio_
+  scene_dir: assets/music/scenes/Tessa Violet - _BAD BITCH_ _Official Audio_
   scene_id: Tessa Violet - _BAD BITCH_ _Official Audio_
   scene_name: 'Tessa Violet -  Bad Bitch   Official Audio '
   stem_id: drums

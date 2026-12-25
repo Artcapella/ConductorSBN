@@ -45,15 +45,15 @@ PACKAGES = [
     f"torch==2.1.2 --index-url {TORCH_INDEX}",
     f"torchaudio==2.1.2 --index-url {TORCH_INDEX}",
     # demucs and its runtime deps
-    "demucs",
-    "soundfile",
-    "librosa",
-    # downloader + bundled ffmpeg. "[default]" pulls in yt-dlp-ejs (YouTube
+    "demucs==4.1.0",
+    "soundfile==0.14.0",
+    "librosa==0.11.0",
+    # downloader (never pinned: YouTube breaks old versions) + ffmpeg. "[default]" pulls in yt-dlp-ejs (YouTube
     # challenge solver scripts) and deno is the JS runtime that executes them —
     # without both, YouTube rejects downloads with HTTP 403 Forbidden.
     "yt-dlp[default]",
     "deno",
-    "static-ffmpeg",
+    "static-ffmpeg==3.0",
 ]
 
 

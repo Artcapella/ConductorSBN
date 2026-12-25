@@ -5,16 +5,21 @@ Run standalone to:
 1. Verify all stems in a scene have matching sample rate, channels, and duration
 2. Normalize/pad stems to match
 3. Run Demucs on a full track to extract stems (optional)
+4. Losslessly compress WAV stems to FLAC before committing them (~1/4 the size)
 
 Usage:
     python tools/prepare_stems.py verify assets/music/scenes/enchanted_forest/
     python tools/prepare_stems.py normalize assets/music/scenes/enchanted_forest/ --sr 44100
     python tools/prepare_stems.py split input_track.mp3 --output assets/music/scenes/new_scene/
+    python tools/prepare_stems.py compress assets/music/scenes            # every scene
+    python tools/prepare_stems.py compress assets/music/scenes/new_scene  # one scene
 """
 
 import argparse
 import json
+import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -264,6 +269,74 @@ def create_test_scene(output_dir: str, bpm: float = 120.0, duration: float = 16.
     return str(scene_path)
 
 
+# FLAC stores integer PCM only, so float WAVs are skipped rather than degraded.
+_FLAC_SUBTYPES = {"PCM_16": "int16", "PCM_24": "int32"}
+
+
+def _wav_to_flac(wav: Path) -> "tuple[Path, Path | None, str]":
+    """Encode *wav* next to itself as FLAC and prove the samples are identical."""
+    subtype = sf.info(str(wav)).subtype
+    dtype = _FLAC_SUBTYPES.get(subtype)
+    if dtype is None:
+        return wav, None, f"skipped ({subtype} cannot be stored losslessly)"
+    flac = wav.with_suffix(".flac")
+    if flac.exists():
+        return wav, None, "skipped (a .flac with this name already exists)"
+    tmp = wav.with_suffix(".flac.tmp")
+    try:
+        data, sr = sf.read(str(wav), dtype=dtype, always_2d=True)
+        sf.write(str(tmp), data, sr, format="FLAC", subtype=subtype)
+        check, check_sr = sf.read(str(tmp), dtype=dtype, always_2d=True)
+        if check_sr != sr or not np.array_equal(data, check):
+            return wav, None, "FAILED verification, WAV kept"
+        os.replace(tmp, flac)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return wav, flac, "ok"
+
+
+def compress_scenes(path: str, workers: int = 4) -> bool:
+    """
+    Convert WAV stems to FLAC in one scene, or in every scene under *path*.
+
+    A scene's WAVs are deleted only after every FLAC decoded back to identical
+    samples and scene.json points at the new files.
+    """
+    root = Path(path)
+    if (root / "scene.json").exists():
+        scenes = [root]
+    else:
+        scenes = sorted(d for d in root.iterdir() if (d / "scene.json").exists())
+    before = after = 0
+    ok = True
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        jobs = [(s, [pool.submit(_wav_to_flac, w) for w in sorted(s.glob("*.wav"))])
+                for s in scenes]
+        for scene, futures in jobs:
+            done = {}
+            for wav, flac, status in (f.result() for f in futures):
+                if flac is None:
+                    print(f"  {scene.name}/{wav.name}: {status}")
+                    ok = False
+                else:
+                    done[wav.name] = (wav, flac)
+            if not done:
+                continue
+            config_path = scene / "scene.json"
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+            for stem in config.get("stems", {}).values():
+                if stem.get("file") in done:
+                    stem["file"] = done[stem["file"]][1].name
+            config_path.write_text(json.dumps(config, indent=4), encoding="utf-8")
+            for wav, flac in done.values():
+                before += wav.stat().st_size
+                after += flac.stat().st_size
+                wav.unlink()
+            print(f"  {scene.name}: {len(done)} stem(s) compressed")
+    print(f"\n{before / 1e6:.0f} MB -> {after / 1e6:.0f} MB")
+    return ok
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Stem preparation utility for ConductorSBN")
     sub = parser.add_subparsers(dest="command")
@@ -286,6 +359,10 @@ if __name__ == "__main__":
     test_p.add_argument("--bpm", type=float, default=120.0)
     test_p.add_argument("--duration", type=float, default=16.0)
 
+    comp_p = sub.add_parser("compress", help="Losslessly convert WAV stems to FLAC")
+    comp_p.add_argument("path", help="A scene directory, or a folder of scenes")
+    comp_p.add_argument("--workers", type=int, default=4)
+
     args = parser.parse_args()
 
     if args.command == "verify":
@@ -296,5 +373,7 @@ if __name__ == "__main__":
         split_with_demucs(args.input_file, args.output, args.model)
     elif args.command == "create-test":
         create_test_scene(args.output, args.bpm, args.duration)
+    elif args.command == "compress":
+        sys.exit(0 if compress_scenes(args.path, args.workers) else 1)
     else:
         parser.print_help()

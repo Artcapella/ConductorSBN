@@ -104,8 +104,11 @@ Live microphone DSP processing via [pedalboard](https://github.com/spotify/pedal
 
 ```
 ConductorSBN/
-├── main.py                          # CLI speech-only mode
-├── gui_main.py                      # GUI entry point
+├── web_main.py                      # Browser UI (primary)
+├── desktop_main.py                  # Same UI in a native window
+├── gui_main.py                      # Classic CustomTkinter GUI
+├── setup.ps1                        # Sets up a fresh clone
+├── gui_web/                         # Flask backend + React frontend
 ├── core/
 │   ├── gesture_detector.py          # MediaPipe HandLandmarker + gesture classifier
 │   │                                # + StemHotkeyManager (pynput global listener)
@@ -113,8 +116,7 @@ ConductorSBN/
 │   ├── music_controller.py          # Background music playback with fade
 │   ├── voice_effects.py             # Real-time DSP via pedalboard / numpy
 │   ├── sound_manager.py             # Threaded sound effect playback
-│   ├── speech_processor.py          # Vosk offline speech recognition
-│   └── volume_controller.py         # Volume fade animation
+│   └── yt_to_stems.py               # YouTube download + Demucs stem separation
 ├── adaptive_mixer/
 │   ├── mixer.py                     # sounddevice OutputStream mixing engine
 │   ├── stem_player.py               # Per-stem looping audio player with fade
@@ -139,7 +141,7 @@ ConductorSBN/
 │   └── themes/                      # User theme persistence
 ├── models/
 │   └── hand_landmarker.task         # MediaPipe model (auto-downloaded)
-├── assets/music/scenes/             # Stem directories (scene.json + WAV stems)
+├── assets/music/scenes/             # Stem directories (scene.json + FLAC/WAV stems)
 └── sounds/                          # ~70 fantasy-themed sound effects (MP3/WAV)
 ```
 
@@ -159,7 +161,7 @@ ConductorSBN/
 
 ## Prerequisites
 
-- Python 3.10 or newer (3.13 supported)
+- 64-bit Python 3.13 (`winget install --id Python.Python.3.13 --exact`)
 - A working webcam (for gesture control)
 - A working microphone (for speech recognition and voice effects)
 - Windows 10/11 (primary development platform)
@@ -168,13 +170,20 @@ ConductorSBN/
 
 ## Installation
 
-```bash
-python -m pip install -r requirements.txt
+```powershell
+git clone https://github.com/Artcapella/ConductorSBN.git
+cd ConductorSBN
+powershell -ExecutionPolicy Bypass -File setup.ps1
 ```
+
+This builds both Python environments and checks that every feature is ready. Add
+`-SkipStems` to leave out YouTube → Stems, which is the largest download.
 
 **Core dependencies:**
 - `customtkinter` — modern GUI framework
 - `pygame` — soundboard audio playback
+- `flask` — local web UI server
+- `soundfile` — loads stem files
 - `sounddevice` — low-latency audio I/O for mixer and voice effects
 - `vosk` — offline speech recognition
 - `mediapipe` — hand landmark detection
@@ -190,11 +199,12 @@ python -m pip install -r requirements.txt
 
 ## Running
 
-```bash
-python gui_main.py
+```powershell
+.venv\Scripts\python.exe web_main.py       # browser UI
+.venv\Scripts\python.exe desktop_main.py   # same UI in a native window
 ```
 
-Or on Windows, double-click `run.bat`.
+`run.bat` starts the classic GUI (`gui_main.py`).
 
 ---
 
@@ -215,7 +225,7 @@ Or on Windows, double-click `run.bat`.
 
 Each scene is a directory containing:
 - `scene.json` — BPM, key, stem metadata, default volumes
-- One WAV file per stem (e.g., `bass.wav`, `drums.wav`, `vocals.wav`)
+- One FLAC or WAV file per stem (e.g., `bass.flac`, `drums.flac`, `vocals.flac`), 44.1 kHz
 
 Stems are auto-assigned to finger slots by matching filename keywords (`bass`, `drum`, `guitar`, `vocal`, etc.).
 

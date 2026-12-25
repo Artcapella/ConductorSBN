@@ -63,6 +63,15 @@ Thumbs.db
 # Build cache (downloaded ffmpeg zip, etc.)
 .build-cache/
 
+# Compiled installer
+installer/Output/
+
+# Opus DLL downloaded by setup_discord.py
+libs/
+
+# Test cache
+.pytest_cache/
+
 # Portable Python build environment (regenerate via setup_python_env.py)
 python_env/
 python-3.11.9-embed-amd64.zip
@@ -73,5 +82,6 @@ stems_output/
 # Temporary files
 *.tmp
 *.temp
-# Claude Code agent worktrees
+# Claude Code: agent worktrees and per-machine settings
 .claude/worktrees/
+.claude/settings.local.json

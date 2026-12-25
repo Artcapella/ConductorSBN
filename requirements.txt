@@ -2,9 +2,9 @@
 pygame>=2.1.0
 vosk>=0.3.45
 sounddevice>=0.4.6
+soundfile>=0.12.0   # Required by the mixer to load stems (WAV/FLAC)
 PyYAML>=6.0
 numpy>=1.24.0
-SpeechRecognition>=3.10.0
 customtkinter>=5.2.0
 darkdetect>=0.8.0
 

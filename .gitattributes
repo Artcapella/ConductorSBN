@@ -1,0 +1,16 @@
+* text=auto
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Never convert line endings inside third-party model files
+vosk-model-small-en-us-0.15/** -text
+
+*.flac binary
+*.wav binary
+*.mp3 binary
+*.ogg binary
+*.png binary
+*.jpg binary
+*.ttf binary
+*.task binary
+*.exe binary

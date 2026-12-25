@@ -9,7 +9,31 @@
 
 ---
 
+## Setting Up on a New PC
+
+Everything the app needs is in git except two Python environments, which `setup.ps1` builds (internet required, several GB of disk).
+
+1. Prerequisites: Windows 10/11 x64, Git, and 64-bit Python 3.13 (`winget install --id Python.Python.3.13 --exact`, then open a new terminal).
+2. If the folder came from a USB stick, copy it to the internal drive first; do not run it from the stick.
+3. From the project root: `powershell -ExecutionPolicy Bypass -File setup.ps1`
+   (`-SkipStems` leaves out YouTube → Stems, the largest download). It is safe to rerun.
+4. `setup.ps1` ends with `tools/check_setup.py`, which lists each feature as OK or MISSING with the fix. Rerun it any time.
+5. Run `.venv\Scripts\python.exe -m pytest`, then `.venv\Scripts\python.exe web_main.py`.
+
+| Not in git | Where it comes from |
+|---|---|
+| `.venv/` | `setup.ps1`, from `requirements-lock.txt`. Not movable between PCs — always rebuild |
+| `python_env/` | `setup.ps1` → `setup_python_env.py` |
+| Demucs models | Downloaded on the first stem separation |
+| `libs/` (Opus DLL, optional) | `python setup_discord.py`, only for Discord voice |
+| `dist/`, `installer/Output/` | `python build.py --desktop`. The installer also needs Inno Setup 6 (`winget install --id JRSoftware.InnoSetup --exact`) |
+| `~/ConductorSBN/` | User data written by the *installed* app; copy by hand if wanted |
+
+---
+
 ## Essential Commands
+
+Use the project environment: `.venv\Scripts\python.exe` in place of `python`.
 
 ```bash
 # Run web UI (primary mode)
@@ -46,7 +70,6 @@ No lint step is configured. No type-checking step is configured.
 | `web_main.py` | Launches Flask server on port 7842+, opens browser |
 | `gui_main.py` | CustomTkinter desktop GUI |
 | `desktop_main.py` | PyWebView wrapper around the web UI |
-| `main.py` | CLI speech-only mode |
 
 ### Web Stack
 - **Backend:** Flask (`gui_web/server.py`, ~1900 lines) — REST + SSE
@@ -130,6 +153,8 @@ All backends are lazy singletons — initialized on first use, silently unavaila
 - **`python_env/`** is a built artifact — do not edit it directly; regenerate via `setup_python_env.py`.
 - **SSE event format:** `data: <json>\n\n` — consumers key off `event.type` values: `mixer`, `gesture`, `gesture_event`, `hotkey`, `voicefx`, `music`, `discord`, `speech`, `speech_state`.
 - **Stem sync:** scene stems never own a playback cursor — `AdaptiveMixer._position` is the single transport and each stem is read via `StemPlayer.mix_into(out, frame)`. Muted stems must keep time (no "skip read while silent" shortcuts that freeze position); the scene loops at the longest stem. `read_chunk()`'s own cursor is only for independent cross-scene overlays.
+- **Scenes in git are FLAC, not WAV.** Demucs writes WAV; before committing a new scene run `python tools/prepare_stems.py compress assets/music/scenes` (lossless, verified, updates `scene.json`). GitHub rejects files over 100 MB. Code that lists stems must accept both extensions.
+- **No absolute paths in `config/`.** It is shared between PCs through git. Save paths with `core.portable_paths.to_portable()` and read them back with `from_portable()`.
 - **Stem order:** `mixer` state includes `order` (= `AdaptiveMixer.get_stem_names()`, which Ctrl+1–9 index into). The mixer UI must render strips in exactly that order — `STEM_DEFS` only supplies styling.
 
 ---
@@ -146,6 +171,8 @@ All backends are lazy singletons — initialized on first use, silently unavaila
 | Gesture detection | `core/gesture_detector.py` |
 | Voice DSP effects | `core/voice_effects.py` |
 | Global hotkey listener | `gui_web/backend.py` → `HotkeyBackend` |
+| New-PC setup / health check | `setup.ps1` / `tools/check_setup.py` |
+| Design assumptions, specs | `docs/` (start with `docs/ASSUMPTIONS.md`) |
 | Build orchestration | `build.py` |
 | Installer script | `installer/conductor_installer.iss` |
-| Test suite | `tests/` (pytest, ~175 tests) |
+| Test suite | `tests/` (pytest, ~183 tests) |

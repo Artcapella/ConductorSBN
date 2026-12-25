@@ -93,7 +93,7 @@ at 44100 Hz (~23 ms latency). Do not increase it for "safety" — that raises
 audible latency.
 
 **Audio format is fixed: 44100 Hz, stereo, float32.**
-Stem WAV files written by the Demucs subprocess are expected to match this
+Stem files (WAV or FLAC) written by the Demucs subprocess are expected to match this
 format. The `StemPlayer` does not resample. If you add a source with a different
 sample rate or channel count, you must resample before loading.
 
@@ -156,9 +156,9 @@ that code reachable from one entry point is reachable from all three.
 (or the appropriate mixer method) directly, regardless of window focus. An SSE
 `hotkey` event is still published afterwards as a notification, but the React UI
 must NOT re-execute the action from that event — the 10 Hz `mixer` state SSE
-updates the UI. In browser mode (app focused), the `keydown` handler in `app.jsx`
-still routes Ctrl+key presses through `window.__conductorHotkey` → fetch, which
-works because browser focus is guaranteed.
+updates the UI. The listener is also active in browser mode, so the `keydown`
+handler in `app.jsx` only calls `preventDefault()` on reserved browser shortcuts;
+dispatching there too would fire every toggle twice.
 
 ---
 
@@ -175,8 +175,8 @@ during normal typing. The gate is implemented by `PushToDetectManager` and
 defaults to enabled. Do not remove it without adding an equivalent false-positive
 guard.
 
-**Speech recognition in the web UI uses the browser Web Speech API.**
-This is the browser's built-in API, not Vosk. It requires a network connection
-in most browsers (Chrome sends audio to Google for recognition). The CustomTkinter
-GUI uses Vosk locally via `gui/soundboard_view.py`. These are two separate
-recognition pipelines with different latency and accuracy characteristics.
+**Speech recognition is offline Vosk everywhere.**
+The web and native UIs use `SpeechBackend` in `backend.py`; the CustomTkinter GUI
+uses `gui/soundboard_view.py`. The web UI falls back to the browser Web Speech API
+(which needs a network connection) only in a regular browser when Vosk is
+unavailable, because WebView2 exposes that API but never hears anything.
