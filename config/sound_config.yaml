@@ -2,24 +2,31 @@ sound_triggers:
   "sword clash":
     file: "sword-clash-241729.mp3"
     volume: 0.6
+    cooldown: 1.0  # Seconds between triggers
   "blades clash":
     file: "sword-clash-241729.mp3"
     volume: 0.6
-  "attack hits":
+    cooldown: 1.0  # Seconds between triggers
+  "attack hit":
     file: "sword-clash-241729.mp3"
     volume: 0.6
+    cooldown: 1.0  # Seconds between triggers
   "axe":
     file: "axeHit.mp3"
     volume: 0.6
+    cooldown: 1.0  # Seconds between triggers
   "swords clash":
     file: "sword-clash-241729.mp3"
     volume: 0.8
+    cooldown: 1.0  # Seconds between triggers
   "cast":
     file: "magic-spell-333896.mp3"
     volume: 0.5
+    cooldown: 1.0  # Seconds between triggers
   "spells cast":
     file: "magic-spell-333896.mp3"
     volume: 0.8
+    cooldown: 1.0  # Seconds between triggers
   "cast spells":
     file: "magic-spell-333896.mp3"
     volume: 0.8
