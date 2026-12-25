@@ -8,21 +8,21 @@
     ],
     "stems": {
         "bass": {
-            "file": "bass.wav",
+            "file": "bass.flac",
             "layer": "base",
             "default_volume": 0.4,
             "always_on": true,
             "description": "Bass instruments and low-end foundation"
         },
         "drums": {
-            "file": "drums.wav",
+            "file": "drums.flac",
             "layer": "combat",
             "default_volume": 0.7,
             "always_on": false,
             "description": "Percussion and rhythmic elements"
         },
         "other": {
-            "file": "other.wav",
+            "file": "other.flac",
             "layer": "base",
             "default_volume": 0.6,
             "always_on": true,

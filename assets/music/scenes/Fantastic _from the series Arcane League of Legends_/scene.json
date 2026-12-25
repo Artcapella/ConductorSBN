@@ -8,42 +8,42 @@
     ],
     "stems": {
         "bass": {
-            "file": "bass.wav",
+            "file": "bass.flac",
             "layer": "base",
             "default_volume": 0.4,
             "always_on": true,
             "description": "Bass instruments and low-end foundation"
         },
         "drums": {
-            "file": "drums.wav",
+            "file": "drums.flac",
             "layer": "combat",
             "default_volume": 0.7,
             "always_on": false,
             "description": "Percussion and rhythmic elements"
         },
         "guitar": {
-            "file": "guitar.wav",
+            "file": "guitar.flac",
             "layer": "tension",
             "default_volume": 0.5,
             "always_on": false,
             "description": "Guitar parts"
         },
         "other": {
-            "file": "other.wav",
+            "file": "other.flac",
             "layer": "base",
             "default_volume": 0.6,
             "always_on": true,
             "description": "Melodic and harmonic content (strings, synths, etc.)"
         },
         "piano": {
-            "file": "piano.wav",
+            "file": "piano.flac",
             "layer": "peaceful",
             "default_volume": 0.4,
             "always_on": false,
             "description": "Piano parts"
         },
         "vocals": {
-            "file": "vocals.wav",
+            "file": "vocals.flac",
             "layer": "melody",
             "default_volume": 0.5,
             "always_on": false,

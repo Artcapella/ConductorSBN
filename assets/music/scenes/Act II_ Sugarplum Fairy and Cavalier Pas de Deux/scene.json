@@ -8,14 +8,14 @@
     ],
     "stems": {
         "drums": {
-            "file": "drums.wav",
+            "file": "drums.flac",
             "layer": "combat",
             "default_volume": 0.7,
             "always_on": false,
             "description": "Percussion and rhythmic elements"
         },
         "other": {
-            "file": "other.wav",
+            "file": "other.flac",
             "layer": "base",
             "default_volume": 0.6,
             "always_on": true,
