@@ -8,7 +8,12 @@ const FINGERS = [
   { id: "pinky",  label: "Pinky",  glyph: "P",  landmarkChain: [0, 17, 18, 19, 20], stem: "synth"  },
 ];
 
-const STEM_HUE = STEM_DEFS.reduce((acc, s) => { acc[s.id] = s.hue; return acc; }, {});
+// Every Demucs split produces an "other" stem, so offer it alongside STEM_DEFS.
+const GESTURE_STEMS = STEM_DEFS.some(s => s.id === "other")
+  ? STEM_DEFS
+  : [...STEM_DEFS, { id: "other", label: "Other", hue: 120 }];
+
+const STEM_HUE = GESTURE_STEMS.reduce((acc, s) => { acc[s.id] = s.hue; return acc; }, {});
 
 const BASE_LANDMARKS = [
   [.50, .92],
@@ -30,7 +35,7 @@ const AVAILABLE_ACTIONS = [
   { id: "next_scene",     label: "Next scene" },
   { id: "intensity_up",   label: "Intensity +" },
   { id: "intensity_down", label: "Intensity −" },
-  ...STEM_DEFS.flatMap(s => [
+  ...GESTURE_STEMS.flatMap(s => [
     { id: `stem_up_${s.id}`,   label: `${s.label} volume +` },
     { id: `stem_down_${s.id}`, label: `${s.label} volume −` },
     { id: `stem_mute_${s.id}`, label: `${s.label} mute toggle` },
@@ -225,39 +230,13 @@ function Gesture({ themeKey }) {
     return () => clearInterval(id);
   }, [detecting, gestureAvail]);
 
-  // ── Hotkey dispatcher ──
-  React.useEffect(() => {
-    const handler = e => {
-      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-      if (!e.ctrlKey) return;
-      const k = e.key;
-      // Check action hotkeys
-      for (const [action, hk] of Object.entries(cfg.action_hotkeys)) {
-        if (hk && k === hk) {
-          e.preventDefault();
-          dispatchAction(action);
-          return;
-        }
-      }
-      // Check pause
-      if (cfg.pause_hotkey && k === cfg.pause_hotkey) {
-        e.preventDefault();
-        fetch("/api/mixer/start", { method: "POST" }).catch(() => {}); // toggle
-        return;
-      }
-      // Check finger hotkeys → mute stem
-      for (const [finger, hk] of Object.entries(cfg.finger_hotkeys)) {
-        if (hk && k === hk) {
-          e.preventDefault();
-          const stemId = cfg.finger_stems[finger];
-          if (stemId) fetch(`/api/mixer/stem/${stemId}/mute`, { method: "POST" }).catch(() => {});
-          return;
-        }
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [cfg]);
+  // Note: action/pause/finger hotkeys are NOT re-dispatched here on keydown.
+  // gui_web/backend.py's HotkeyBackend runs a global pynput listener (active
+  // in both browser and PyWebView modes) that already performs these same
+  // actions directly in Python — a parallel browser-side dispatch here would
+  // double-fire every toggle (mute, pause) and double-step every nudge.
+  // dispatchAction is still used for gesture_event SSE below, which has no
+  // Python-side equivalent (gestures are detected but not auto-dispatched).
 
   function dispatchAction(action) {
     const J = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -470,7 +449,7 @@ function Gesture({ themeKey }) {
             <div className="gs-title">Finger → Stem</div>
             {FINGERS.map(f => {
               const stemId = assignments[f.id] || f.stem;
-              const stem   = STEM_DEFS.find(s => s.id === stemId);
+              const stem   = GESTURE_STEMS.find(s => s.id === stemId);
               const hue    = stem ? stem.hue : 200;
               const isActive = activeFinger === f.id && detecting;
               return (
@@ -485,7 +464,7 @@ function Gesture({ themeKey }) {
                     value={stemId}
                     onChange={e => patchCfg({ finger_stems: { ...cfg.finger_stems, [f.id]: e.target.value } })}
                   >
-                    {STEM_DEFS.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+                    {GESTURE_STEMS.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
                   </select>
                 </div>
               );

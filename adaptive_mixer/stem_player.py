@@ -92,58 +92,89 @@ class StemPlayer:
         self._muted = False
         self.set_target_volume(volume, fade_seconds)
 
+    @property
+    def total_frames(self) -> int:
+        return self._total_frames
+
     def reset_cursor(self):
         """Reset playback to the beginning."""
         self._cursor = 0
 
+    def _advance_gain(self, num_frames: int):
+        """
+        Advance the volume envelope by num_frames.
+
+        Returns a scalar gain when the volume is steady, or a per-frame
+        float32 array while a fade is in progress.
+        """
+        if self._volume_ramp_per_sample == 0.0:
+            return self._current_volume
+
+        start_vol = self._current_volume
+        end_vol = start_vol + self._volume_ramp_per_sample * num_frames
+        lo = min(start_vol, self._target_volume)
+        hi = max(start_vol, self._target_volume)
+        end_vol = max(lo, min(hi, end_vol))
+
+        gains = np.linspace(start_vol, end_vol, num_frames, dtype=np.float32)
+        self._current_volume = float(end_vol)
+
+        # Stop ramping once the target is reached
+        if abs(self._current_volume - self._target_volume) < 1e-6:
+            self._current_volume = self._target_volume
+            self._volume_ramp_per_sample = 0.0
+        return gains
+
+    def mix_into(self, out: np.ndarray, start_frame: int) -> None:
+        """
+        Add this stem's audio for frames [start_frame, start_frame + len(out))
+        into *out*, with the volume envelope applied.
+
+        Position is owned by the caller (the mixer's shared transport), so a
+        muted stem stays in sync and resumes at the right place. Frames past
+        the end of this file are silence. The envelope always advances so
+        fades finish on time.
+        """
+        num_frames = out.shape[0]
+        gain = self._advance_gain(num_frames)
+        ramping = isinstance(gain, np.ndarray)
+        if not ramping and gain <= 0.0:
+            return
+
+        end = min(start_frame + num_frames, self._total_frames)
+        if end <= start_frame:
+            return
+        n = end - start_frame
+        seg = self._data[start_frame:end]
+        if ramping:
+            out[:n] += seg * gain[:n, np.newaxis]
+        else:
+            out[:n] += seg * float(gain)
+
     def read_chunk(self, num_frames: int) -> np.ndarray:
         """
-        Read the next chunk of audio with volume envelope applied.
+        Read the next chunk using this stem's own looping cursor, with the
+        volume envelope applied. Used for independent overlays (cross-scene
+        motifs); scene stems are read through mix_into() at the shared
+        transport position instead.
+
+        The cursor advances even while muted, so the stem keeps time.
 
         Returns numpy array of shape (num_frames, channels), dtype float32.
         """
-        if not self.is_audible and self._volume_ramp_per_sample == 0.0:
-            return np.zeros((num_frames, self._channels), dtype=np.float32)
+        output = np.zeros((num_frames, self._channels), dtype=np.float32)
+        if self._total_frames == 0:
+            return output
 
-        output = np.empty((num_frames, self._channels), dtype=np.float32)
         frames_written = 0
-
         while frames_written < num_frames:
-            remaining = num_frames - frames_written
-            available = self._total_frames - self._cursor
-
-            if available <= 0:
-                if self.loop:
-                    self._cursor = 0
-                    available = self._total_frames
-                else:
-                    output[frames_written:] = 0.0
+            if self._cursor >= self._total_frames:
+                if not self.loop:
                     break
-
-            to_read = min(remaining, available)
-            chunk = self._data[self._cursor: self._cursor + to_read]
-            self._cursor += to_read
-
-            if self._volume_ramp_per_sample != 0.0:
-                # Vectorized ramp
-                start_vol = self._current_volume
-                end_vol = start_vol + self._volume_ramp_per_sample * to_read
-                lo = min(start_vol, self._target_volume)
-                hi = max(start_vol, self._target_volume)
-                end_vol = max(lo, min(hi, end_vol))
-
-                gains = np.linspace(start_vol, end_vol, to_read, dtype=np.float32)
-                self._current_volume = float(end_vol)
-
-                # Stop ramping if we've reached the target
-                if abs(self._current_volume - self._target_volume) < 1e-6:
-                    self._current_volume = self._target_volume
-                    self._volume_ramp_per_sample = 0.0
-
-                output[frames_written: frames_written + to_read] = chunk * gains[:, np.newaxis]
-            else:
-                output[frames_written: frames_written + to_read] = chunk * self._current_volume
-
-            frames_written += to_read
+                self._cursor = 0
+            n = min(num_frames - frames_written, self._total_frames - self._cursor)
+            self.mix_into(output[frames_written:frames_written + n], self._cursor)
+            self._cursor += n
+            frames_written += n
 
         return output

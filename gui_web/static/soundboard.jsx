@@ -52,6 +52,8 @@ function Soundboard({ themeKey }) {
   const [listening,  setListening]  = React.useState(true);
   const [hotkeyAlt,  setHotkeyAlt]  = React.useState(false);
   const [lastHeard,  setLastHeard]  = React.useState("");
+  const [speechMode, setSpeechMode] = React.useState(null);   // "backend" | "browser" | null
+  const [speechError, setSpeechError] = React.useState("");
   const [waveBars,   setWaveBars]   = React.useState(() => Array(28).fill(0.05));
   const [realPads,   setRealPads]   = React.useState({});
   const [keywords,   setKeywords]   = React.useState([]);
@@ -80,9 +82,11 @@ function Soundboard({ themeKey }) {
       .catch(() => {});
   }, []);
 
-  // Start/stop real microphone for waveform
+  // Start/stop real microphone for waveform. Only needed for the browser
+  // speech fallback — in backend mode the level arrives via "speech_state"
+  // SSE (and WebView2 would otherwise prompt for a second mic capture).
   React.useEffect(() => {
-    if (!listening) {
+    if (!listening || speechMode !== "browser") {
       if (micStreamRef.current) {
         micStreamRef.current.getTracks().forEach(t => t.stop());
         micStreamRef.current = null;
@@ -111,7 +115,7 @@ function Soundboard({ themeKey }) {
       if (micStreamRef.current) micStreamRef.current.getTracks().forEach(t => t.stop());
       if (audioCtxRef.current)  audioCtxRef.current.close().catch(() => {});
     };
-  }, [listening]);
+  }, [listening, speechMode]);
 
   // Drive waveform bars from real microphone (or show flat line)
   React.useEffect(() => {
@@ -135,9 +139,55 @@ function Soundboard({ themeKey }) {
     setTimeout(() => setPressed(p => { const n = new Set(p); n.delete(k); return n; }), 220);
   };
 
-  // Web Speech API — keyword → pad trigger
+  // Speech → pad trigger. Prefer the offline Vosk backend: it works in both
+  // the browser and the native PyWebView window (WebView2 exposes the Web
+  // Speech API but has no speech service behind it, so it never hears
+  // anything). The backend triggers the sound itself; its "speech" SSE event
+  // only updates the UI here and must not re-trigger.
   React.useEffect(() => {
-    if (!listening) return;
+    if (!listening) { setSpeechMode(null); return; }
+    let cancelled = false;
+    fetch("/api/speech/start", { method: "POST" })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (cancelled) return;
+        if (d && d.listening) { setSpeechMode("backend"); setSpeechError(""); return; }
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (SR && !window.pywebview) { setSpeechMode("browser"); setSpeechError(""); return; }
+        setSpeechMode(null);
+        setSpeechError((d && d.error) || "Speech recognition unavailable.");
+      })
+      .catch(() => { if (!cancelled) setSpeechError("Speech service unreachable."); });
+    return () => {
+      cancelled = true;
+      fetch("/api/speech/stop", { method: "POST" }).catch(() => {});
+    };
+  }, [listening]);
+
+  React.useEffect(() => {
+    if (speechMode !== "backend") return;
+    const es = new EventSource("/api/events");
+    es.addEventListener("speech", e => {
+      try {
+        const d = JSON.parse(e.data);
+        if (d.final || d.triggered) setLastHeard(d.text);
+        if (d.key) flashPad(d.key);
+      } catch {}
+    });
+    es.addEventListener("speech_state", e => {
+      try {
+        const d = JSON.parse(e.data);
+        if (!d.listening && d.error) { setSpeechError(d.error); setSpeechMode(null); return; }
+        const lvl = Math.max(0.04, Math.min(1, (d.level || 0) * 2.5));
+        setWaveBars(prev => [...prev.slice(1), lvl]);
+      } catch {}
+    });
+    return () => es.close();
+  }, [speechMode]);
+
+  // Browser Web Speech API fallback (regular browser only)
+  React.useEffect(() => {
+    if (!listening || speechMode !== "browser") return;
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return;
 
@@ -166,13 +216,20 @@ function Soundboard({ themeKey }) {
       const last = event.results[event.results.length - 1];
       if (last.isFinal) tryTrigger(last[0].transcript);
     };
-    recog.onerror = () => {};
+    let fatal = false;
+    recog.onerror = (e) => {
+      // These never recover by restarting — surface them instead of looping.
+      if (["not-allowed", "service-not-allowed", "network", "audio-capture"].includes(e.error)) {
+        fatal = true;
+        setSpeechError(`Browser speech recognition failed (${e.error}).`);
+      }
+    };
     recog.onend   = () => {
-      if (listeningRef.current) setTimeout(() => { try { recog.start(); } catch {} }, 250);
+      if (!fatal && listeningRef.current) setTimeout(() => { try { recog.start(); } catch {} }, 250);
     };
     try { recog.start(); } catch {}
     return () => { try { recog.abort(); } catch {} };
-  }, [listening]);
+  }, [listening, speechMode]);
 
   // Physical key press → trigger
   React.useEffect(() => {
@@ -313,8 +370,14 @@ function Soundboard({ themeKey }) {
 
       {/* Speech / mic bar */}
       <div className="speech-bar">
-        <span className="sp-key">{lastHeard ? "Last heard" : "Listening…"}</span>
-        {lastHeard && <span className="sp-val">"{lastHeard}"</span>}
+        {listening && speechError ? (
+          <span className="sp-val" style={{ color: "var(--danger)" }}>{speechError}</span>
+        ) : (
+          <>
+            <span className="sp-key">{lastHeard ? "Last heard" : (listening ? "Listening…" : "Speech off")}</span>
+            {lastHeard && <span className="sp-val">"{lastHeard}"</span>}
+          </>
+        )}
         <div className="sp-wave">
           {waveBars.map((h, i) => (
             <div key={i} className="sp-bar" style={{ height: `${listening ? h * 100 : 6}%` }} />

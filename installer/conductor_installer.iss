@@ -15,7 +15,7 @@
 ; ============================================================
 
 #define MyAppName      "ConductorSBN"
-#define MyAppVersion   "1.0.0"
+#define MyAppVersion   "1.1.0"
 #define MyAppPublisher "ConductorSBN"
 #define MyAppExeName   "ConductorSBN.exe"
 #define MyAppId        "18ce992b-df8b-4b7b-96ec-a17892b1633e"
@@ -68,6 +68,10 @@ Source: "{#SrcRoot}\dist\ConductorSBN\python_env\*"; DestDir: "{app}\python_env"
 Source: "{#SrcRoot}\core\yt_to_stems.py";       DestDir: "{app}\core"; Flags: ignoreversion
 Source: "{#SrcRoot}\core\dependency_manager.py"; DestDir: "{app}\core"; Flags: ignoreversion
 Source: "{#SrcRoot}\core\python_env.py";         DestDir: "{app}\core"; Flags: ignoreversion
+; Offline models, so speech + gestures work on a new PC with no downloads.
+; Found via core.python_env.app_base_dirs() ({app}\ is the parent of web\).
+Source: "{#SrcRoot}\vosk-model-small-en-us-0.15\*"; DestDir: "{app}\vosk-model-small-en-us-0.15"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SrcRoot}\models\hand_landmarker.task";   DestDir: "{app}\models"; Flags: ignoreversion
 ; ── Native Desktop GUI (pywebview — renders web GUI in an OS native window) ─
 ; ConductorSBNDesktop.exe lives in its own subdirectory so its _internal folder
 ; doesn't conflict with the tkinter exe's _internal. PyInstaller's bootloader
@@ -96,6 +100,11 @@ Filename: "{tmp}\VC_redist.x64.exe"; Parameters: "/install /quiet /norestart"; S
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName} (Classic GUI)"; Flags: nowait postinstall skipifsilent unchecked
 ; Offer to launch the native pywebview GUI (only shown if built)
 Filename: "{app}\web\ConductorSBNDesktop.exe"; Description: "Launch {#MyAppName} (Native Desktop GUI)"; Flags: nowait postinstall skipifsilent; Check: FileExists(ExpandConstant('{app}\web\ConductorSBNDesktop.exe'))
+
+[InstallDelete]
+; Clean upgrade: packages left over from an older python_env (e.g. a stale
+; yt-dlp) must not mix with the freshly bundled ones.
+Type: filesandordirs; Name: "{app}\python_env"
 
 [UninstallDelete]
 ; Remove the install directory if empty after uninstall

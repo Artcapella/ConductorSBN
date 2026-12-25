@@ -148,7 +148,8 @@ a = Analysis(
         "torch", "torchaudio", "torchvision",
         "demucs", "librosa", "soundfile",
         "yt_dlp", "static_ffmpeg",
-        "matplotlib",  # not used by ConductorSBN; pulled in transitively
+        # NOTE: do not exclude matplotlib — `import mediapipe` (0.10.3x) imports
+        # it, so excluding it silently disables gesture detection.
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,

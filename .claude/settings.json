@@ -94,7 +94,22 @@
       "Bash(python -c \"import desktop_main; print\\('desktop_main imports OK'\\)\")",
       "Bash(Get-ChildItem -Path \"c:\\\\Users\\\\cayde\\\\Desktop\\\\ConductorSBN\" -Force)",
       "Bash(Select-Object Name, Mode, LastWriteTime)",
-      "Bash(Format-Table -AutoSize)"
+      "Bash(Format-Table -AutoSize)",
+      "Bash(git count-objects *)",
+      "Bash(git rev-list *)",
+      "Bash(git cat-file *)",
+      "Bash(awk '$1==\"blob\"{print $3, $4}')",
+      "Bash(grep -i \"\\\\.zip$\")",
+      "Bash(git ls-tree *)",
+      "Bash(pip install *)",
+      "Bash(awk '{print $3}')",
+      "Bash(awk '{s+=$1} END{print s/1024/1024\" MB\"}')",
+      "Bash(git -C .claude/worktrees/agent-a2baf724 status)",
+      "Bash(git rm *)",
+      "Bash(tail -3 /tmp_out1.txt)",
+      "Bash(python -m pytest -q)",
+      "Bash(grep -iE \"\\\\.log$|\\\\.bak$|~$\")",
+      "Bash(awk '{print $1}')"
     ],
     "additionalDirectories": [
       "c:\\Users\\cayde\\Desktop\\ConductorSBN"

@@ -81,6 +81,7 @@ function Music({ themeKey }) {
 
   // ── Global key press → play bound track ──
   React.useEffect(() => {
+    if (capturing !== null) return; // don't play while rebinding a key
     const handler = e => {
       if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -89,7 +90,7 @@ function Music({ themeKey }) {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [bindings]);
+  }, [bindings, capturing]);
 
   function transport(action, index) {
     const body = index !== undefined ? { action, index } : { action };

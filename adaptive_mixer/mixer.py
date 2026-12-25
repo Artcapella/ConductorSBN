@@ -38,6 +38,12 @@ class AdaptiveMixer:
         self.clock = BeatClock(bpm=120, time_signature=(4, 4))
 
         self._stems: dict = {}
+        # Shared transport for scene stems: every stem is read at the same
+        # frame so they stay sample-aligned regardless of mute state. The
+        # scene loops at the longest stem; shorter stems are silent past
+        # their end rather than wrapping early.
+        self._position: int = 0
+        self._length: int = 0
         self._layer_groups: dict = {}
         self._scene_config: Optional[dict] = None
 
@@ -80,7 +86,7 @@ class AdaptiveMixer:
         if not config_path.exists():
             raise FileNotFoundError(f"No scene.json found in {scene_dir}")
 
-        with open(config_path, "r") as f:
+        with open(config_path, "r", encoding="utf-8") as f:
             config = json.load(f)
 
         # Fade out current stems if playing
@@ -91,65 +97,75 @@ class AdaptiveMixer:
                     stem.mute(fade_seconds=crossfade_seconds)
             time.sleep(crossfade_seconds + 0.1)
 
-        with self._lock:
-            self._stems.clear()
-            self._stem_effects.clear()
+        # Build the new scene's StemPlayers (blocking file I/O) OUTSIDE the
+        # lock — the audio callback holds this same lock every block, so
+        # doing file I/O inside it would stall audio output for the entire
+        # scene-load duration.
+        new_stems: dict = {}
+        for stem_id, stem_config in config.get("stems", {}).items():
+            file_path = scene_path / stem_config["file"]
+            if not file_path.exists():
+                print(f"[AdaptiveMixer] Warning: Stem file not found: {file_path}")
+                continue
 
+            try:
+                stem = StemPlayer(
+                    str(file_path),
+                    sample_rate=self.SAMPLE_RATE,
+                    channels=self.CHANNELS,
+                )
+                stem.loop = True
+
+                if stem_config.get("always_on", False):
+                    stem.unmute(
+                        volume=stem_config.get("default_volume", 0.5),
+                        fade_seconds=2.0 if was_playing else 0.0,
+                    )
+                else:
+                    stem._muted = True
+                    stem._current_volume = 0.0
+                    stem._target_volume = 0.0
+
+                new_stems[stem_id] = stem
+            except Exception as e:
+                print(f"[AdaptiveMixer] Error loading stem '{stem_id}': {e}")
+
+        new_layer_groups = config.get("layer_groups", {})
+
+        # Per-stem effects
+        new_stem_effects: dict = {}
+        if PEDALBOARD_AVAILABLE:
+            for stem_id, fx_config in config.get("effects", {}).items():
+                effects = []
+                if "reverb_room_size" in fx_config:
+                    effects.append(Reverb(
+                        room_size=fx_config["reverb_room_size"],
+                        wet_level=fx_config.get("reverb_wet", 0.3),
+                        dry_level=fx_config.get("reverb_dry", 0.7),
+                    ))
+                if "low_pass_hz" in fx_config:
+                    effects.append(LowpassFilter(
+                        cutoff_frequency_hz=fx_config["low_pass_hz"]
+                    ))
+                if effects:
+                    new_stem_effects[stem_id] = Pedalboard(effects)
+
+        new_length = max((s.total_frames for s in new_stems.values()), default=0)
+
+        # Swap the new scene in — this part only touches in-memory state
+        # (no I/O), so it's safe to do while holding the callback's lock.
+        with self._lock:
             self._scene_config = config
             self.clock.bpm = config.get("bpm", 120)
             ts = config.get("time_signature", [4, 4])
             self.clock.beats_per_bar = ts[0]
             self.clock.beat_unit = ts[1]
 
-            for stem_id, stem_config in config.get("stems", {}).items():
-                file_path = scene_path / stem_config["file"]
-                if not file_path.exists():
-                    print(f"[AdaptiveMixer] Warning: Stem file not found: {file_path}")
-                    continue
-
-                try:
-                    stem = StemPlayer(
-                        str(file_path),
-                        sample_rate=self.SAMPLE_RATE,
-                        channels=self.CHANNELS,
-                    )
-                    stem.loop = True
-
-                    if stem_config.get("always_on", False):
-                        stem.unmute(
-                            volume=stem_config.get("default_volume", 0.5),
-                            fade_seconds=2.0 if was_playing else 0.0,
-                        )
-                    else:
-                        stem._muted = True
-                        stem._current_volume = 0.0
-                        stem._target_volume = 0.0
-
-                    self._stems[stem_id] = stem
-                except Exception as e:
-                    print(f"[AdaptiveMixer] Error loading stem '{stem_id}': {e}")
-
-            self._layer_groups = config.get("layer_groups", {})
-
-            # Per-stem effects
-            if PEDALBOARD_AVAILABLE:
-                for stem_id, fx_config in config.get("effects", {}).items():
-                    effects = []
-                    if "reverb_room_size" in fx_config:
-                        effects.append(Reverb(
-                            room_size=fx_config["reverb_room_size"],
-                            wet_level=fx_config.get("reverb_wet", 0.3),
-                            dry_level=fx_config.get("reverb_dry", 0.7),
-                        ))
-                    if "low_pass_hz" in fx_config:
-                        effects.append(LowpassFilter(
-                            cutoff_frequency_hz=fx_config["low_pass_hz"]
-                        ))
-                    if effects:
-                        self._stem_effects[stem_id] = Pedalboard(effects)
-
-            for stem in self._stems.values():
-                stem.reset_cursor()
+            self._stems = new_stems
+            self._position = 0
+            self._length = new_length
+            self._stem_effects = new_stem_effects
+            self._layer_groups = new_layer_groups
 
             # Reset extra stem cursors so they restart with the new scene
             for stem in self._extra_stems.values():
@@ -175,7 +191,7 @@ class AdaptiveMixer:
         if not config_path.exists():
             raise FileNotFoundError(f"No scene.json in {scene_dir}")
 
-        with open(config_path, "r") as f:
+        with open(config_path, "r", encoding="utf-8") as f:
             config = json.load(f)
 
         stem_config = config.get("stems", {}).get(stem_id)
@@ -279,23 +295,34 @@ class AdaptiveMixer:
         sounddevice OutputStream callback.
         Runs in a C-level thread — must be fast and must NOT do I/O.
         """
-        if status:
-            print(f"[AdaptiveMixer] Audio callback status: {status}")
-
+        # Note: deliberately no print() here even on a non-empty `status` —
+        # this callback runs on the realtime audio thread and must not do I/O.
         try:
             mix = np.zeros((frames, self.CHANNELS), dtype=np.float32)
 
             with self._lock:
-                for stem_id, stem in self._stems.items():
-                    chunk = stem.read_chunk(frames)
-
-                    if stem_id in self._stem_effects and stem.is_audible:
-                        fx = self._stem_effects[stem_id]
-                        chunk_t = chunk.T.copy()
-                        chunk_t = fx(chunk_t, self.SAMPLE_RATE, reset=False)
-                        chunk = chunk_t.T
-
-                    mix += chunk
+                length = self._length
+                if length > 0 and self._stems:
+                    pos = self._position
+                    offset = 0
+                    # Split the block at the loop point so every stem wraps
+                    # on the same frame.
+                    while offset < frames:
+                        n = min(frames - offset, length - pos)
+                        seg = mix[offset:offset + n]
+                        for stem_id, stem in self._stems.items():
+                            fx = self._stem_effects.get(stem_id)
+                            if fx is not None and stem.is_audible:
+                                buf = np.zeros((n, self.CHANNELS), dtype=np.float32)
+                                stem.mix_into(buf, pos)
+                                seg += fx(buf.T.copy(), self.SAMPLE_RATE, reset=False).T
+                            else:
+                                stem.mix_into(seg, pos)
+                        offset += n
+                        pos += n
+                        if pos >= length:
+                            pos = 0
+                    self._position = pos
 
                 for stem in self._extra_stems.values():
                     mix += stem.read_chunk(frames)
@@ -317,9 +344,9 @@ class AdaptiveMixer:
 
             outdata[:] = mix
 
-        except Exception as e:
+        except Exception:
+            # No print() here — realtime audio thread must not do I/O.
             outdata.fill(0)
-            print(f"[AdaptiveMixer] Audio callback error: {e}")
 
     # ── Layer / Stem Control ───────────────────────────────────────
 
@@ -328,12 +355,13 @@ class AdaptiveMixer:
                          quantized: bool = True):
         """Set volume for all stems in a layer group."""
         if quantized:
-            self._pending_actions.append({
-                "type": "set_layer_volume",
-                "layer": layer_name,
-                "volume": volume,
-                "fade_seconds": fade_seconds,
-            })
+            with self._lock:
+                self._pending_actions.append({
+                    "type": "set_layer_volume",
+                    "layer": layer_name,
+                    "volume": volume,
+                    "fade_seconds": fade_seconds,
+                })
         else:
             self._apply_layer_volume(layer_name, volume, fade_seconds)
 
@@ -404,8 +432,9 @@ class AdaptiveMixer:
 
     def _process_pending_actions(self, bar_number: int):
         """Called by BeatClock on each bar boundary."""
-        actions = self._pending_actions.copy()
-        self._pending_actions.clear()
+        with self._lock:
+            actions = self._pending_actions.copy()
+            self._pending_actions.clear()
         for action in actions:
             if action["type"] == "set_layer_volume":
                 self._apply_layer_volume(
@@ -415,19 +444,18 @@ class AdaptiveMixer:
     # ── Status ─────────────────────────────────────────────────────
 
     def get_playback_position(self) -> tuple:
-        """Return (current_seconds, total_seconds) from the first loaded stem."""
+        """Return (current_seconds, total_seconds) of the shared transport."""
         with self._lock:
-            if not self._stems:
-                return 0.0, 0.0
-            stem = next(iter(self._stems.values()))
-            return stem._cursor / self.SAMPLE_RATE, stem._total_frames / self.SAMPLE_RATE
+            return self._position / self.SAMPLE_RATE, self._length / self.SAMPLE_RATE
 
     def seek(self, position_seconds: float):
-        """Seek all stems to position_seconds (clamped to valid range)."""
+        """Move the shared transport (all scene stems) to position_seconds."""
         with self._lock:
-            for stem in self._stems.values():
-                frame = int(position_seconds * self.SAMPLE_RATE)
-                stem._cursor = max(0, min(frame, stem._total_frames - 1))
+            if self._length <= 0:
+                self._position = 0
+                return
+            frame = int(position_seconds * self.SAMPLE_RATE)
+            self._position = max(0, min(frame, self._length - 1))
 
     def get_stem_status(self) -> dict:
         """Return current volume/mute status of all stems."""

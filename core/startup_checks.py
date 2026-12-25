@@ -13,7 +13,7 @@ Severity:
   CRITICAL — a core feature (YT→Stems) will definitely fail
 
 The torch probe is the expensive check (~5–60 s). Its result is cached in
-%APPDATA%\ConductorSBN\health_cache.json and re-used for 24 hours.
+%APPDATA%\\ConductorSBN\\health_cache.json and re-used for 24 hours.
 """
 from __future__ import annotations
 
@@ -65,17 +65,19 @@ def _save_cache(data: dict) -> None:
 # ── Individual checks ─────────────────────────────────────────────────────────
 
 def check_python_env() -> CheckResult:
-    from core.python_env import get_bundled_python
+    from core.python_env import app_base_dirs, get_bundled_python
     python = get_bundled_python()
     if python and os.path.isfile(python):
         return CheckResult("Bundled Python", Severity.OK, f"Found: {python}")
     if getattr(sys, "frozen", False):
-        exe_dir = os.path.dirname(sys.executable)
+        expected = "\n".join(
+            os.path.join(base, "python_env", "python.exe") for base in app_base_dirs()
+        )
         return CheckResult(
             "Bundled Python", Severity.CRITICAL,
             "python_env/ is missing — YT\u2192Stems will not work.",
             detail=(
-                f"Expected: {exe_dir}\\python_env\\python.exe\n\n"
+                f"Looked for:\n{expected}\n\n"
                 "Re-install ConductorSBN. If the problem persists, "
                 "run the installer as Administrator."
             ),

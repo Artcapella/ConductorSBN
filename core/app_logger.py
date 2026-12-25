@@ -5,7 +5,7 @@ In console=False mode sys.stderr is None, so print() and stderr output
 silently disappear. This provides a durable diagnostic channel that survives
 restarts and can be sent as a bug report.
 
-Log location: %APPDATA%\ConductorSBN\logs\conductorsbn.log
+Log location: %APPDATA%\\ConductorSBN\\logs\\conductorsbn.log
 """
 from __future__ import annotations
 

@@ -252,6 +252,8 @@ function SingleTab({ themeKey }) {
     silence_threshold: -40.0, threshold: 0.3,
   });
   const esRef = React.useRef(null);
+  const runningRef = React.useRef(false);
+  React.useEffect(() => { runningRef.current = running; }, [running]);
 
   React.useEffect(() => {
     fetch("/api/yt/jobs")
@@ -315,7 +317,7 @@ function SingleTab({ themeKey }) {
         });
         es.addEventListener("end", () => es.close());
         es.onerror = () => {
-          if (!running) return;
+          if (!runningRef.current) return;
           setError("Lost connection to server"); setRunning(false); es.close();
         };
       })

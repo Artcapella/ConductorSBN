@@ -4,7 +4,7 @@
 
 import os
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
 block_cipher = None
 _here = os.path.abspath(SPECPATH)  # noqa: F821
@@ -107,6 +107,7 @@ hiddenimports = _stdlib + [
     "mediapipe",
     "cv2",
     "pynput", "pynput.keyboard", "pynput.mouse",
+    "vosk", "srt", "tqdm", "requests", "_cffi_backend",
 )
 
 
@@ -119,7 +120,9 @@ _os.environ["_CONDUCTORSBN_ANALYSIS"] = "1"
 a = Analysis(
     ["web_main.py"],
     pathex=[_here],
-    binaries=[],
+    # Offline speech (SpeechBackend): libvosk.dll + its MinGW runtime DLLs
+    # must sit in _internal/vosk/, where vosk.open_dll() looks for them.
+    binaries=collect_dynamic_libs("vosk"),
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
@@ -133,8 +136,8 @@ a = Analysis(
         "yt_dlp", "static_ffmpeg",
         # Desktop GUI toolkit (not needed in web mode)
         "customtkinter", "darkdetect", "tkinter",
-        # Heavy / rarely needed
-        "vosk", "matplotlib",
+        # NOTE: do not exclude matplotlib — `import mediapipe` (0.10.3x) imports
+        # it, so excluding it silently disables gesture detection.
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,

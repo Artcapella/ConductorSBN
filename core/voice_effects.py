@@ -230,34 +230,41 @@ class VoiceEffectsProcessor:
     # ── Audio Callback ────────────────────────────────────────────
 
     def _audio_callback(self, indata, outdata, frames, time_info, status):
-        audio = indata[:, 0].copy()
+        try:
+            audio = indata[:, 0].copy()
+            abs_audio = np.abs(audio)
 
-        # Level metering
-        self.input_level = float(np.abs(audio).mean())
+            # Level metering
+            self.input_level = float(abs_audio.mean())
 
-        # Forward raw audio to Vosk if callback set
-        if self.mic_buffer_callback:
-            try:
-                int16_bytes = (audio * 32767).astype(np.int16).tobytes()
-                self.mic_buffer_callback(int16_bytes)
-            except Exception:
-                pass
+            # Forward raw audio to Vosk if callback set
+            if self.mic_buffer_callback:
+                try:
+                    int16_bytes = (audio * 32767).astype(np.int16).tobytes()
+                    self.mic_buffer_callback(int16_bytes)
+                except Exception:
+                    pass
 
-        # Apply effects
-        if self._enabled and self._preset != EffectPreset.NONE:
-            with self._chain_lock:
-                processed = self._apply_effects(audio)
-            # Blend dry/wet
-            result = audio * (1.0 - self._dry_wet) + processed * self._dry_wet
-        else:
-            result = audio
+            # Apply effects
+            if self._enabled and self._preset != EffectPreset.NONE:
+                with self._chain_lock:
+                    processed = self._apply_effects(audio)
+                # Blend dry/wet
+                result = audio * (1.0 - self._dry_wet) + processed * self._dry_wet
+            else:
+                result = audio
 
-        # Noise gate — prevent feedback by cutting silence
-        if np.abs(audio).max() < 0.01:
-            result = np.zeros(frames, dtype=np.float32)
+            # Noise gate — prevent feedback by cutting silence
+            if abs_audio.max() < 0.01:
+                result = np.zeros(frames, dtype=np.float32)
 
-        self.output_level = float(np.abs(result).mean())
-        outdata[:, 0] = np.clip(result, -1.0, 1.0)
+            self.output_level = float(np.abs(result).mean())
+            outdata[:, 0] = np.clip(result, -1.0, 1.0)
+        except Exception:
+            # Realtime full-duplex callback — an uncaught exception here is
+            # treated by PortAudio/sounddevice as fatal and permanently stops
+            # the stream, so voice FX must degrade to silence instead of dying.
+            outdata[:, 0] = 0.0
 
     def _apply_effects(self, audio: np.ndarray) -> np.ndarray:
         """Apply the current effect chain to mono float32 audio."""

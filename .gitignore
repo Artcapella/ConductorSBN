@@ -63,7 +63,15 @@ Thumbs.db
 # Build cache (downloaded ffmpeg zip, etc.)
 .build-cache/
 
+# Portable Python build environment (regenerate via setup_python_env.py)
+python_env/
+python-3.11.9-embed-amd64.zip
+
+# Demucs output (user data — see core/yt_to_stems.py)
+stems_output/
+
 # Temporary files
 *.tmp
 *.temp
-.claude/worktrees/agent-a2baf724
+# Claude Code agent worktrees
+.claude/worktrees/

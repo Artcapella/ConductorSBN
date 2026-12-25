@@ -11,6 +11,23 @@ import os
 import sys
 
 
+def app_base_dirs() -> list[str]:
+    """
+    Directories that may contain installer-placed runtime files
+    (python_env/, ffmpeg/, models/), in priority order.
+
+    - Frozen exe: the exe's own directory, then its parent. The native desktop
+      build is installed to {app}\\web\\ConductorSBNDesktop.exe while the shared
+      runtime files live one level up in {app}\\.
+    - Dev mode:   the project root.
+    """
+    if getattr(sys, "frozen", False):
+        exe_dir = os.path.dirname(sys.executable)
+        return [exe_dir, os.path.dirname(exe_dir)]
+    # core/ lives one level below the project root
+    return [os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
+
+
 def get_bundled_python() -> str | None:
     """
     Return the path to the bundled portable Python executable, or None if it
@@ -20,15 +37,12 @@ def get_bundled_python() -> str | None:
     - Dev mode:    <project_root>/python_env/python.exe, or sys.executable as
                    a final fallback so dev runs work without the env present.
     """
-    if getattr(sys, "frozen", False):
-        base = os.path.dirname(sys.executable)
-    else:
-        # core/ lives one level below the project root
-        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-    bundled = os.path.join(base, "python_env", "python.exe")
-    if os.path.exists(bundled):
-        return bundled
+    bases = app_base_dirs()
+    for base in bases:
+        bundled = os.path.join(base, "python_env", "python.exe")
+        if os.path.exists(bundled):
+            return bundled
+    base = bases[0]
 
     if not getattr(sys, "frozen", False):
         # Dev machine without python_env/ built yet — use the running interpreter

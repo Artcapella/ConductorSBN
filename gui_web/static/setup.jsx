@@ -133,10 +133,21 @@ function Setup({ themeKey }) {
               onClick={installPackages}
               disabled={pkgBusy}
             >
-              {pkgBusy ? "Installing…" : "Install All Missing"}
+              {pkgBusy ? "Installing…" : "Install Missing / Update yt-dlp"}
             </button>
             <button className="btn" style={{ padding: "7px 12px", fontSize: 11 }} onClick={load}>↺ Refresh</button>
           </div>
+
+          {status && (
+            <div style={{ fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--fg-mute)",
+              letterSpacing: ".04em", marginBottom: 8, wordBreak: "break-all" }}>
+              {status.stems_python_ok
+                ? <>Stems Python: {status.stems_python}{status.yt_dlp_version && <> · yt-dlp {status.yt_dlp_version}</>}</>
+                : <span style={{ color: "var(--danger)" }}>
+                    Stems Python {status.stems_python ? `failed to start: ${status.stems_python}` : "not found — re-install ConductorSBN"}
+                  </span>}
+            </div>
+          )}
 
           {status ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>

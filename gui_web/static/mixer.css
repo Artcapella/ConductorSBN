@@ -370,6 +370,14 @@ body {
   color: var(--fg-0);
   font-weight: 600;
 }
+.strip-hotkey {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: .04em;
+  color: var(--fg-mute);
+  white-space: nowrap;
+}
 .strip-wave {
   height: 28px;
   margin: 6px 8px;

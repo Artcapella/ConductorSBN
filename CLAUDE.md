@@ -62,9 +62,10 @@ All backends are lazy singletons — initialized on first use, silently unavaila
 - `GestureBackend` → MediaPipe HandLandmarker + OpenCV MJPEG
 - `MusicBackend` → pygame background music
 - `HotkeyBackend` → pynput OS-level Ctrl+key listener (background thread)
+- `SpeechBackend` → offline Vosk keyword recognition on the default mic; triggers soundboard sounds in Python and publishes `speech` / `speech_state` SSE events (the UI must not re-trigger). Required for the native window — WebView2 exposes the Web Speech API but it never hears anything, so `soundboard.jsx` only falls back to Web Speech in a regular browser
 
 ### Stem Separation Pipeline (`core/yt_to_stems.py`)
-1. yt-dlp downloads audio → WAV via FFmpeg
+1. yt-dlp downloads audio → WAV via FFmpeg. YouTube requires a JS runtime + challenge solver, otherwise media requests fail with **HTTP 403**: `python_env` ships `yt-dlp[default]` (includes `yt-dlp-ejs`) and `deno`, and `_js_runtime_opts()` passes deno's path explicitly (it is not on PATH)
 2. Demucs runs in a **separate subprocess** (avoids torch DLL conflicts in frozen exe)
 3. `torchaudio.save` is monkey-patched → `soundfile` in that subprocess to avoid torchcodec/FFmpeg DLL issues
 4. Progress streamed line-by-line from stdout to SSE subscribers
@@ -80,13 +81,19 @@ All backends are lazy singletons — initialized on first use, silently unavaila
 - pynput runs on background thread with a **global** listener — captures keys even when another window has focus
 - `HotkeyBackend._dispatch` always calls the mixer directly in Python; SSE `hotkey` event is published after as a notification only
 - React must **not** re-execute the action from the SSE `hotkey` event — the 10 Hz `mixer` state SSE updates the UI
-- Browser mode (app window focused): `keydown` handler in `app.jsx` still handles Ctrl+key via `window.__conductorHotkey` → fetch
+- The pynput listener starts unconditionally when `gui_web/server.py` loads (both `web_main.py` and `desktop_main.py` import it), so it's active in browser mode too — `app.jsx`'s and `gesture.jsx`'s `keydown` handlers must NOT re-dispatch these hotkeys (only `e.preventDefault()` to block reserved browser shortcuts); doing so double-fires every toggle
 - Fixed: Ctrl+1–9 (stem toggle), Ctrl+Space (panic), Ctrl+arrows (vol/intensity)
 - Configurable per-finger hotkeys in gesture config
 
 ### Frozen Exe Handling
 - `sys.frozen` + `sys._MEIPASS` detection throughout `core/`
 - `python_env/` contains a bundled portable Python for subprocess calls (demucs, yt-dlp)
+- Installed layout: `ConductorSBNDesktop.exe` lives in `{app}\web\` while `python_env\`, `ffmpeg\`, `core\` are in `{app}\` — resolve runtime files via `core.python_env.app_base_dirs()` (exe dir, then parent), never `dirname(sys.executable)` alone
+- YT→Stems dependency status must be probed in the stems interpreter (`dependency_manager.probe_python`), not with in-process `is_importable` — the frozen exe never contains yt-dlp/demucs/torch
+- Never add `matplotlib` to PyInstaller `excludes` — `import mediapipe` (0.10.3x) imports it, and the failure is swallowed, so gestures silently report "not available" in the frozen app
+- `yt_to_stems.check_dependencies()` must accept the installer-bundled `{app}\ffmpeg\` (a fresh PC has no ffmpeg on PATH)
+- Verify a build before shipping by staging the installed layout (`{app}\web\` + `python_env`, `ffmpeg`, `core`, `models`, `vosk-model-…` in `{app}\`) and running the frozen exe with a blank `USERPROFILE` and minimal `PATH`
+- `{app}` is under Program Files (read-only at runtime). Writable state goes to `~/ConductorSBN/` (config, downloaded assets, stems); runtime yt-dlp updates go to the `~/.conductorsbn/ytdlp/` overlay, which `yt_to_stems.py` prepends to `sys.path`
 - PyInstaller specs: `conductor.spec`, `conductor_web.spec`, `conductor_desktop.spec`
 - `core/python_env.py` resolves the correct `python.exe` at runtime
 
@@ -121,7 +128,9 @@ All backends are lazy singletons — initialized on first use, silently unavaila
 - **VC++ redistributable** (`installer/redist/VC_redist.x64.exe`) must exist before building installer (skipped with `--dev`).
 - **Demucs models** are downloaded to HuggingFace cache (`~/.cache/huggingface/`), not the repo. Do not bundle them.
 - **`python_env/`** is a built artifact — do not edit it directly; regenerate via `setup_python_env.py`.
-- **SSE event format:** `data: <json>\n\n` — consumers in `app.jsx` key off `event.type` values: `mixer`, `gesture_event`, `hotkey`, `voicefx`, `music`.
+- **SSE event format:** `data: <json>\n\n` — consumers key off `event.type` values: `mixer`, `gesture`, `gesture_event`, `hotkey`, `voicefx`, `music`, `discord`, `speech`, `speech_state`.
+- **Stem sync:** scene stems never own a playback cursor — `AdaptiveMixer._position` is the single transport and each stem is read via `StemPlayer.mix_into(out, frame)`. Muted stems must keep time (no "skip read while silent" shortcuts that freeze position); the scene loops at the longest stem. `read_chunk()`'s own cursor is only for independent cross-scene overlays.
+- **Stem order:** `mixer` state includes `order` (= `AdaptiveMixer.get_stem_names()`, which Ctrl+1–9 index into). The mixer UI must render strips in exactly that order — `STEM_DEFS` only supplies styling.
 
 ---
 
@@ -139,4 +148,4 @@ All backends are lazy singletons — initialized on first use, silently unavaila
 | Global hotkey listener | `gui_web/backend.py` → `HotkeyBackend` |
 | Build orchestration | `build.py` |
 | Installer script | `installer/conductor_installer.iss` |
-| Test suite | `tests/` (pytest, ~135 tests) |
+| Test suite | `tests/` (pytest, ~175 tests) |

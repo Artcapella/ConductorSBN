@@ -65,3 +65,7 @@ def compile_installer(dev: bool = False) -> None:
         print(f"\n  Installer: {out}  ({size_mb:.0f} MB)")
     else:
         print("\n  Installer compiled (output path may differ from expected).")
+
+
+if __name__ == "__main__":
+    compile_installer(dev="--dev" in sys.argv[1:])

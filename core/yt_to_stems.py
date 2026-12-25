@@ -68,7 +68,13 @@ _PROJECT_ROOT = _SCRIPT_DIR.parent               # .../ConductorSBN/
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from core.dependency_manager import get_bundled_ffmpeg
+from core.dependency_manager import get_bundled_ffmpeg, get_ytdlp_overlay_dir
+
+# A runtime-updated yt-dlp (Setup → Update yt-dlp) must shadow the copy frozen
+# into python_env/ at build time — YouTube breaks old versions within weeks.
+_YTDLP_OVERLAY = get_ytdlp_overlay_dir()
+if _YTDLP_OVERLAY.is_dir() and str(_YTDLP_OVERLAY) not in sys.path:
+    sys.path.insert(0, str(_YTDLP_OVERLAY))
 
 
 def _separate_stems_subprocess(
@@ -214,6 +220,24 @@ def _separate_stems_subprocess(
         )
 
 
+def _ensure_ffmpeg() -> bool:
+    """
+    Return True if ffmpeg is usable, in the same priority download_audio uses:
+    installer-bundled {app}\\ffmpeg\\ (passed to yt-dlp explicitly, so it need
+    not be on PATH), then PATH, then the static-ffmpeg package (registered on
+    PATH here). A fresh PC has no ffmpeg on PATH, so a PATH-only check would
+    reject every installed-app job.
+    """
+    if get_bundled_ffmpeg() is not None or shutil.which("ffmpeg"):
+        return True
+    try:
+        import static_ffmpeg  # type: ignore
+        static_ffmpeg.add_paths()
+    except Exception:
+        return False
+    return shutil.which("ffmpeg") is not None
+
+
 def check_dependencies():
     """Verify required tools are available."""
     errors = []
@@ -238,13 +262,13 @@ def check_dependencies():
     except ImportError:
         errors.append("librosa not found. Install with: pip install librosa")
 
-    # Check ffmpeg
-    if shutil.which("ffmpeg") is None:
+    if not _ensure_ffmpeg():
         errors.append(
-            "ffmpeg not found on PATH. Install it:\n"
+            "ffmpeg not found (no bundled ffmpeg\\, not on PATH, no static-ffmpeg).\n"
+            "  Re-install ConductorSBN, or install ffmpeg:\n"
+            "  Windows:       winget install Gyan.FFmpeg\n"
             "  Ubuntu/Debian: sudo apt install ffmpeg\n"
-            "  macOS:         brew install ffmpeg\n"
-            "  Windows:       https://ffmpeg.org/download.html"
+            "  macOS:         brew install ffmpeg"
         )
 
     if errors:
@@ -252,6 +276,41 @@ def check_dependencies():
         for err in errors:
             print(f"  • {err}\n")
         sys.exit(1)
+
+
+def _js_runtime_opts() -> dict:
+    """
+    Build yt-dlp options that enable every JavaScript runtime we can find.
+
+    The bundled python_env ships the ``deno`` pip package, whose binary lands
+    in python_env/Scripts/ — not on PATH — so yt-dlp's default discovery misses
+    it. We locate it explicitly and also fall back to node/bun on PATH.
+    """
+    runtimes: dict[str, dict] = {}
+    try:
+        import deno  # type: ignore
+        path = deno.find_deno_bin()
+        if path and os.path.isfile(path):
+            runtimes["deno"] = {"path": path}
+    except Exception:
+        pass
+    for name in ("deno", "node", "bun"):
+        if name not in runtimes:
+            path = shutil.which(name)
+            if path:
+                runtimes[name] = {"path": path}
+
+    if not runtimes:
+        return {}
+    opts: dict = {"js_runtimes": runtimes}
+    # The challenge-solver scripts normally come from the yt-dlp-ejs package
+    # (installed via "yt-dlp[default]"). If an older env lacks it, allow yt-dlp
+    # to fetch the solver from GitHub instead of silently failing with 403.
+    try:
+        import yt_dlp_ejs  # type: ignore  # noqa: F401
+    except ImportError:
+        opts["remote_components"] = ["ejs:github"]
+    return opts
 
 
 def download_audio(url: str, output_dir: str, verbose: bool = False) -> str:
@@ -296,6 +355,12 @@ def download_audio(url: str, output_dir: str, verbose: bool = False) -> str:
     bundled = get_bundled_ffmpeg()
     if bundled:
         ydl_opts["ffmpeg_location"] = str(bundled[0].parent)
+
+    # YouTube now requires a JavaScript runtime to solve its signature / "n"
+    # challenges. Without one, yt-dlp falls back to clients whose media URLs
+    # are rejected with HTTP 403 Forbidden even for perfectly valid videos.
+    js_opts = _js_runtime_opts()
+    ydl_opts.update(js_opts)
 
     # YouTube increasingly requires a logged-in session to avoid bot checks.
     # Try extracting cookies from each installed browser in turn; the first
@@ -350,6 +415,19 @@ def download_audio(url: str, output_dir: str, verbose: bool = False) -> str:
                 "  Make sure Chrome, Edge, or Firefox is installed and signed in to YouTube.\n"
                 "  If the browser profile is open, close it and retry — locked cookie files\n"
                 "  cannot be read while the browser is running.\n"
+                f"  Original error: {last_error}"
+            ) from last_error
+        if "403" in msg or "Forbidden" in msg:
+            import yt_dlp.version
+            # Read from js_opts — yt-dlp fills defaults into ydl_opts in place.
+            runtimes = ", ".join(js_opts.get("js_runtimes", {})) or "none found"
+            raise RuntimeError(
+                "YouTube refused the download (HTTP 403 Forbidden).\n"
+                "  This is almost always an out-of-date yt-dlp or a missing JavaScript\n"
+                "  runtime — not a problem with the URL.\n"
+                f"    yt-dlp version: {yt_dlp.version.__version__}\n"
+                f"    JS runtime:     {runtimes}\n"
+                "  Fix: open Setup and click 'Install Missing / Update yt-dlp', then retry.\n"
                 f"  Original error: {last_error}"
             ) from last_error
         raise last_error
@@ -554,7 +632,7 @@ def separate_stems(
                 "--out", cli_output_dir,
                 "--device", device,
             ]
-            if not verbose:
+            if verbose:
                 cli_args.append("--verbose")
             cli_args.append(audio_path)
 
@@ -1284,49 +1362,52 @@ Models:
     # Step 2: Separate stems
     model_used = args.model
     try:
-        if args.model == "auto":
-            stem_paths, model_used = separate_with_auto_model(
-                audio_path=audio_path,
-                output_dir=output_dir,
-                device=args.device,
-                guitar_piano_threshold=args.threshold,
+        try:
+            if args.model == "auto":
+                stem_paths, model_used = separate_with_auto_model(
+                    audio_path=audio_path,
+                    output_dir=output_dir,
+                    device=args.device,
+                    guitar_piano_threshold=args.threshold,
+                    verbose=args.verbose,
+                )
+            else:
+                stem_paths = separate_stems(
+                    audio_path=audio_path,
+                    output_dir=output_dir,
+                    model=args.model,
+                    device=args.device,
+                    verbose=args.verbose,
+                )
+        except Exception as e:
+            print(f"\nStem separation failed: {e}")
+            if args.verbose:
+                import traceback
+                traceback.print_exc()
+            sys.exit(1)
+
+        # Step 3: Normalize stems
+        normalize_stems(stem_paths)
+
+        # Step 4: Prune silent stems (artifact-only stems from separation)
+        if not args.no_prune:
+            stem_paths, _ = prune_silent_stems(
+                stem_paths,
+                silence_threshold_db=args.silence_threshold,
                 verbose=args.verbose,
             )
-        else:
-            stem_paths = separate_stems(
-                audio_path=audio_path,
-                output_dir=output_dir,
-                model=args.model,
-                device=args.device,
-                verbose=args.verbose,
-            )
-    except Exception as e:
-        print(f"\nStem separation failed: {e}")
-        if args.verbose:
-            import traceback
-            traceback.print_exc()
-        sys.exit(1)
 
-    # Step 3: Normalize stems
-    normalize_stems(stem_paths)
-
-    # Step 4: Prune silent stems (artifact-only stems from separation)
-    if not args.no_prune:
-        stem_paths, _ = prune_silent_stems(
-            stem_paths,
-            silence_threshold_db=args.silence_threshold,
-            verbose=args.verbose,
-        )
-
-    # Step 5: Keep or discard original download
-    if args.keep_original and args.url:
-        original_dest = os.path.join(output_dir, "original_" + Path(audio_path).name)
-        shutil.copy2(audio_path, original_dest)
-        print(f"\nOriginal audio kept at: {original_dest}")
-
-    # Clean up temp download dir
-    if args.url and 'download_dir' in locals():
-        shutil.rmtree(download_dir, ignore_errors=True)
+        # Step 5: Keep or discard original download
+        if args.keep_original and args.url:
+            original_dest = os.path.join(output_dir, "original_" + Path(audio_path).name)
+            shutil.copy2(audio_path, original_dest)
+            print(f"\nOriginal audio kept at: {original_dest}")
+    finally:
+        # Clean up temp download dir even if separation/normalize/prune raised
+        # or exited above — otherwise a failure leaks the yt-dlp temp download
+        # (a full WAV, often 50-100+ MB) into the OS temp folder permanently.
+        if args.url and 'download_dir' in locals():
+            shutil.rmtree(download_dir, ignore_errors=True)
 
     # Step 6: Generate scene.json if requested
     if args.scene_json:

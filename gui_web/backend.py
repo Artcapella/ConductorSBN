@@ -24,9 +24,30 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 _SCENES_DIR      = ROOT / "assets" / "music" / "scenes"
-_SOUND_CONFIG    = ROOT / "config" / "sound_config.yaml"
-_SOUNDBOARD_CFG  = ROOT / "config" / "soundboard_config.yaml"
-_SOUNDS_DIR      = ROOT / "sounds"
+
+# Config files. Frozen: the specs bundle default YAML into _MEIPASS/config,
+# but Program Files is read-only, so the live copy lives in the user data dir
+# (~/ConductorSBN/config — the same DATA_DIR server.py writes pad edits to).
+if getattr(sys, "frozen", False):
+    _DEFAULT_CONFIG_DIR = Path(getattr(sys, "_MEIPASS", ROOT)) / "config"
+    _CONFIG_DIR = Path.home() / "ConductorSBN" / "config"
+else:
+    _DEFAULT_CONFIG_DIR = _CONFIG_DIR = ROOT / "config"
+
+
+def _config_file(name: str) -> Path:
+    """Return the user-writable config file, seeded from the bundled default."""
+    path = _CONFIG_DIR / name
+    if not path.exists():
+        default = _DEFAULT_CONFIG_DIR / name
+        if default.exists() and default != path:
+            try:
+                import shutil
+                path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(default, path)
+            except OSError:
+                return default
+    return path
 
 # ---------------------------------------------------------------------------
 # Mixer backend
@@ -70,8 +91,8 @@ class MixerBackend:
 
     @classmethod
     def state(cls) -> dict:
-        m   = cls.get()
-        sm  = cls.scene_mgr()
+        m   = cls.get()  # also ensures cls._scene_mgr is initialized
+        sm  = cls._scene_mgr
         scenes = sm.get_scene_list() if sm else []
         if m is None:
             return {
@@ -102,6 +123,10 @@ class MixerBackend:
             "scene":     m.get_current_scene_name() if m._scene_config else None,
             "bpm":       int(m.clock.bpm) if m.clock else 120,
             "stems":     stems_out,
+            # Explicit order — Ctrl+N toggles get_stem_names()[N-1], so the UI
+            # must render strips in exactly this order (JSON object key order
+            # is not preserved by Flask's jsonify, which sorts keys).
+            "order":     m.get_stem_names(),
             "master":    float(m._master_volume),
             "intensity": 0,
         }
@@ -132,10 +157,10 @@ class SoundBackend:
     @classmethod
     def get(cls):
         with cls._lock:
-            if cls._sm is None and cls.available() and _SOUND_CONFIG.exists():
+            if cls._sm is None and cls.available() and _config_file("sound_config.yaml").exists():
                 try:
                     from core.sound_manager import SoundManager
-                    cls._sm = SoundManager(str(_SOUND_CONFIG))
+                    cls._sm = SoundManager(str(_config_file("sound_config.yaml")))
                 except Exception as e:
                     print(f"[SoundBackend] SoundManager init failed: {e}")
         return cls._sm
@@ -145,7 +170,7 @@ class SoundBackend:
         if cls._cfg is None:
             try:
                 import yaml
-                with open(str(_SOUND_CONFIG)) as f:
+                with open(str(_config_file("sound_config.yaml")), encoding="utf-8") as f:
                     cls._cfg = yaml.safe_load(f) or {}
             except Exception:
                 cls._cfg = {}
@@ -156,7 +181,7 @@ class SoundBackend:
         if cls._sb_cfg is None:
             try:
                 import yaml
-                with open(str(_SOUNDBOARD_CFG)) as f:
+                with open(str(_config_file("soundboard_config.yaml")), encoding="utf-8") as f:
                     cls._sb_cfg = yaml.safe_load(f) or {}
             except Exception:
                 cls._sb_cfg = {}
@@ -165,7 +190,9 @@ class SoundBackend:
     @classmethod
     def save_sound_config(cls, cfg: dict) -> None:
         import yaml
-        with open(str(_SOUND_CONFIG), "w") as f:
+        path = _CONFIG_DIR / "sound_config.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(str(path), "w", encoding="utf-8") as f:
             yaml.safe_dump(cfg, f, default_flow_style=False, allow_unicode=True)
         cls._cfg = cfg
 
@@ -279,7 +306,7 @@ class VoiceFXBackend:
             preset = EffectPreset[name.upper()]
             p.set_preset(preset)
             return True
-        except (KeyError, Exception) as e:
+        except Exception as e:
             print(f"[VoiceFXBackend] set_preset '{name}' failed: {e}")
             return False
 
@@ -411,7 +438,7 @@ class MusicBackend:
                     from core.music_controller import LocalMusicController, MusicBindingManager
                     cls._ctrl = LocalMusicController()
                     cls._binding_mgr = MusicBindingManager(
-                        str(ROOT / "config" / "music_config.yaml")
+                        str(_config_file("music_config.yaml"))
                     )
                 except Exception as e:
                     print(f"[MusicBackend] init failed: {e}")
@@ -518,6 +545,173 @@ class MusicBackend:
 
 
 # ---------------------------------------------------------------------------
+# Speech backend — offline Vosk keyword → soundboard trigger
+# ---------------------------------------------------------------------------
+
+class SpeechBackend:
+    """
+    Listens on the default microphone with Vosk (offline) and triggers
+    soundboard sounds whose name/phrase is heard.
+
+    The browser Web Speech API does not work inside PyWebView's WebView2
+    window (no cloud speech service), so the native desktop app relies on
+    this. Matching and triggering happen here in Python; the "speech" SSE
+    event only notifies the UI, which must not re-trigger the sound.
+    """
+
+    _thread: Optional[threading.Thread] = None
+    _stop = threading.Event()
+    _lock = threading.Lock()
+    _avail: Optional[bool] = None
+    _model = None
+    _heard_cbs: list = []
+    _status: dict = {"listening": False, "error": "", "partial": "", "level": 0.0}
+
+    SAMPLE_RATE = 16000
+    BLOCK = 4000          # 250 ms per read
+
+    @classmethod
+    def add_heard_cb(cls, cb) -> None:
+        cls._heard_cbs.append(cb)
+
+    @classmethod
+    def available(cls) -> bool:
+        if cls._avail is None:
+            try:
+                import vosk         # noqa: F401
+                import sounddevice  # noqa: F401
+                cls._avail = True
+            except Exception as e:
+                print(f"[SpeechBackend] unavailable: {e}")
+                cls._avail = False
+        return cls._avail
+
+    @staticmethod
+    def model_path() -> Optional[str]:
+        """Locate the Vosk model dir (the folder containing conf/)."""
+        try:
+            from core.asset_manager import APP_ASSETS, find_asset_dir
+            spec = next(a for a in APP_ASSETS if a.key == "vosk_model")
+            base = find_asset_dir(spec)
+        except Exception:
+            base = None
+        if base is None:
+            return None
+        # The zip may or may not wrap the model in a same-named subfolder.
+        for cand in (base, *(p for p in base.iterdir() if p.is_dir())):
+            if (cand / "conf").is_dir() and (cand / "am").is_dir():
+                return str(cand)
+        return None
+
+    @classmethod
+    def state(cls) -> dict:
+        return {
+            "available":   cls.available(),
+            "model_found": cls.model_path() is not None if cls.available() else False,
+            **cls._status,
+        }
+
+    @classmethod
+    def start(cls) -> dict:
+        with cls._lock:
+            if cls._thread and cls._thread.is_alive():
+                return cls.state()
+            if not cls.available():
+                cls._status = {**cls._status, "listening": False,
+                               "error": "Offline speech (vosk/sounddevice) is not installed."}
+                return cls.state()
+            path = cls.model_path()
+            if path is None:
+                cls._status = {**cls._status, "listening": False,
+                               "error": "Vosk speech model not found — download it in Setup → Assets."}
+                return cls.state()
+            cls._stop.clear()
+            cls._status = {"listening": True, "error": "", "partial": "", "level": 0.0}
+            cls._thread = threading.Thread(target=cls._run, args=(path,),
+                                           daemon=True, name="speech")
+            cls._thread.start()
+        return cls.state()
+
+    @classmethod
+    def stop(cls) -> dict:
+        cls._stop.set()
+        t = cls._thread
+        if t and t.is_alive():
+            t.join(timeout=1.5)
+        cls._status = {**cls._status, "listening": False, "partial": ""}
+        return cls.state()
+
+    @classmethod
+    def _run(cls, model_path: str) -> None:
+        import json as _json
+        try:
+            import numpy as np
+            import vosk
+            import sounddevice as sd
+            vosk.SetLogLevel(-1)
+            if cls._model is None:
+                cls._model = vosk.Model(model_path)
+            rec = vosk.KaldiRecognizer(cls._model, cls.SAMPLE_RATE)
+            fired: set[str] = set()   # phrases already triggered this utterance
+            with sd.RawInputStream(samplerate=cls.SAMPLE_RATE, blocksize=cls.BLOCK,
+                                   dtype="int16", channels=1) as stream:
+                while not cls._stop.is_set():
+                    data, _ = stream.read(cls.BLOCK)
+                    raw = bytes(data)
+                    pcm = np.frombuffer(raw, dtype=np.int16)
+                    cls._status["level"] = float(np.abs(pcm.astype(np.int32)).max(initial=0)) / 32768.0
+                    if rec.AcceptWaveform(raw):
+                        text = _json.loads(rec.Result()).get("text", "")
+                        cls._status["partial"] = ""
+                        if text:
+                            cls._handle(text, fired)
+                        fired.clear()
+                    else:
+                        partial = _json.loads(rec.PartialResult()).get("partial", "")
+                        cls._status["partial"] = partial
+                        if partial:
+                            # Fire on partials for low latency; `fired` keeps
+                            # the final result from re-triggering the same word.
+                            cls._handle(partial, fired, final=False)
+        except Exception as e:
+            print(f"[SpeechBackend] stopped: {e}")
+            cls._status["error"] = f"Microphone/speech error: {e}"
+        finally:
+            cls._status["listening"] = False
+            cls._status["partial"] = ""
+            cls._status["level"] = 0.0
+
+    @classmethod
+    def _handle(cls, text: str, fired: set, final: bool = True) -> None:
+        text_l = f" {text.lower()} "
+        matched_key, matched_name = "", ""
+        # Soundboard pads first (gives the UI a pad key to flash), then any
+        # keyword phrase from sound_config.yaml.
+        for key, pad in SoundBackend.pads().items():
+            name = (pad.get("name") or "").lower().strip()
+            if name and f" {name} " in text_l and name not in fired:
+                matched_key, matched_name = key, pad["name"]
+                break
+        if not matched_name:
+            for kw in SoundBackend.keywords():
+                phrase = kw["phrase"].lower().strip()
+                if phrase and f" {phrase} " in text_l and phrase not in fired:
+                    matched_name = kw["phrase"]
+                    break
+        if matched_name:
+            fired.add(matched_name.lower())
+            SoundBackend.trigger(matched_name)
+        if final or matched_name:
+            ev = {"text": text, "final": final,
+                  "key": matched_key, "triggered": matched_name}
+            for cb in list(cls._heard_cbs):
+                try:
+                    cb(ev)
+                except Exception:
+                    pass
+
+
+# ---------------------------------------------------------------------------
 # Hotkey backend — global Ctrl+key mixer control via pynput
 # ---------------------------------------------------------------------------
 
@@ -592,6 +786,15 @@ class HotkeyBackend:
     @staticmethod
     def _key_str(key) -> str:
         """Convert a pynput key object to a lowercase string."""
+        # Digits first, by virtual-key code: layout-independent (AZERTY's "1"
+        # key has char "&") and immune to Ctrl producing control characters.
+        # VK 48-57 = main keyboard 0-9; VK 96-105 = numpad 0-9.
+        vk = getattr(key, "vk", None)
+        if vk is not None:
+            if 48 <= vk <= 57:
+                return chr(vk)
+            if 96 <= vk <= 105:
+                return str(vk - 96)
         try:
             c = key.char
             if c is not None:
@@ -604,17 +807,6 @@ class HotkeyBackend:
             pass
         try:
             return key.name.lower()
-        except AttributeError:
-            pass
-        # Windows: digit keys report vk but char=None when Ctrl is held.
-        # VK 48-57 = main keyboard 0-9; VK 96-105 = numpad 0-9.
-        try:
-            vk = key.vk
-            if vk is not None:
-                if 48 <= vk <= 57:
-                    return chr(vk)      # chr(49)='1', chr(50)='2', …
-                if 96 <= vk <= 105:
-                    return str(vk - 96)
         except AttributeError:
             pass
         return ""

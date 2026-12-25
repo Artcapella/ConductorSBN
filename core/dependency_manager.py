@@ -59,9 +59,80 @@ STEMS_DEPS: list[DepSpec] = [
     # We work around this by patching torchaudio.save to use soundfile instead
     # (see _patch_torchaudio_save in yt_to_stems.py), so torchcodec is not needed.
     DepSpec("torch",      "torch",       "PyTorch (neural network runtime)"),
+    # YouTube requires a JavaScript runtime + challenge-solver scripts; without
+    # them yt-dlp's media requests are rejected with HTTP 403 Forbidden.
+    DepSpec("yt_dlp_ejs", "yt-dlp-ejs",  "YouTube challenge solver"),
+    DepSpec("deno",       "deno",        "JavaScript runtime for YouTube"),
 ]
 
 FFMPEG_DEP = DepSpec("static_ffmpeg", "static-ffmpeg", "FFmpeg binaries (self-contained)")
+
+# Packages that track YouTube's frequent changes and must be updatable at
+# runtime. All are pure-Python or platform-neutral wheels, so they can safely
+# be installed into a --target overlay that any Python 3 interpreter can use.
+YTDLP_PACKAGES: list[str] = ["yt-dlp", "yt-dlp-ejs", "deno"]
+
+
+def get_ytdlp_overlay_dir() -> Path:
+    """
+    Return the user-writable overlay holding runtime-updated yt-dlp packages.
+
+    The bundled python_env/ lives under Program Files and is read-only for a
+    non-elevated app, so "Update yt-dlp" installs here instead. The stems
+    subprocess prepends this directory to sys.path (see yt_to_stems.py) so the
+    newer copy shadows the one frozen into python_env at build time.
+    """
+    return Path.home() / ".conductorsbn" / "ytdlp"
+
+
+_PROBE_SCRIPT = (
+    "import importlib.util, json, sys\n"
+    "if sys.argv[1]: sys.path.insert(0, sys.argv[1])\n"
+    "mods = {n: importlib.util.find_spec(n) is not None for n in sys.argv[2:]}\n"
+    "try:\n"
+    "    import yt_dlp.version as v; ver = v.__version__\n"
+    "except Exception:\n"
+    "    ver = None\n"
+    "print(json.dumps({'modules': mods, 'yt_dlp_version': ver}))\n"
+)
+
+
+def probe_python(
+    python: str,
+    import_names: list[str],
+    env: dict | None = None,
+    timeout: float = 30,
+) -> dict | None:
+    """
+    Check which modules are importable by *python* (a separate interpreter).
+
+    The frozen exe never contains yt-dlp/demucs/torch itself — they live in the
+    bundled python_env/ that runs the stems subprocess — so in-process
+    ``is_importable`` checks always report them missing. This asks the
+    interpreter that will actually run the job.
+
+    Returns ``{"modules": {name: bool}, "yt_dlp_version": str | None}`` or None
+    if the interpreter could not be run.
+    """
+    overlay = get_ytdlp_overlay_dir()
+    cmd = [python, "-c", _PROBE_SCRIPT,
+           str(overlay) if overlay.is_dir() else "", *import_names]
+    try:
+        r = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout, env=env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except Exception:
+        return None
+    if r.returncode != 0:
+        return None
+    import json
+    for line in reversed(r.stdout.splitlines()):
+        try:
+            return json.loads(line)
+        except ValueError:
+            continue
+    return None
 
 
 # ── User packages directory (frozen-mode install target) ─────────────────────
@@ -286,7 +357,10 @@ def get_bundled_ffmpeg() -> tuple[Path, Path] | None:
                  without hardcoding the app name.
     """
     if getattr(sys, "frozen", False):
-        candidates = [Path(sys.executable).parent]
+        # Exe dir first, then its parent — the native desktop exe lives in
+        # {app}\web\ while ffmpeg\ is installed to {app}\.
+        exe_dir = Path(sys.executable).parent
+        candidates = [exe_dir, exe_dir.parent]
     else:
         root = Path(__file__).resolve().parent.parent
         candidates = [root]

@@ -163,8 +163,11 @@ function App() {
         const d = JSON.parse(e.data);
         if (!d.available) return;
         setMixerAvail(true);
-        const stemKeys = Object.keys(d.stems || {});
-        if (stemKeys.length) setLiveStems(new Set(stemKeys));
+        // Backend order is what Ctrl+1..9 index into — keep it verbatim.
+        const order = d.order || Object.keys(d.stems || {});
+        if (order.length) {
+          setLiveStems(prev => (prev && prev.join("|") === order.join("|")) ? prev : order);
+        }
         if (d.playing !== undefined) setPlaying(d.playing);
         setStemState(prev => {
           const next = { ...prev };
@@ -191,34 +194,23 @@ function App() {
     return () => es.close();
   }, []);
 
-  // ── browser-native Ctrl+key hotkeys (browser mode only) ──
-  // In PyWebView mode pynput handles all Ctrl+keys globally via SSE, so we
-  // skip the in-browser handler to avoid double-firing when the window is focused.
+  // ── Ctrl+key hotkeys: suppress browser defaults only ──
+  // gui_web/backend.py's HotkeyBackend runs a global pynput listener that is
+  // active in BOTH browser and PyWebView modes (started unconditionally when
+  // gui_web/server.py loads) and performs the actual mixer action directly in
+  // Python. The UI picks up the result via the 10Hz "mixer" SSE state, per
+  // CLAUDE.md's rule that the frontend must not re-execute hotkey actions.
+  // This handler only prevents the browser's own reserved-key behavior
+  // (e.g. Ctrl+1 switching tabs) — it must NOT dispatch the action itself,
+  // or every toggle (mute/pause) would double-fire and net out as a no-op.
   useEffect(() => {
     const handler = (e) => {
-      if (window.pywebview) return;
       if (!e.ctrlKey) return;
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       const k = e.key;
-      if (/^[1-9]$/.test(k)) {
+      if (/^[1-9]$/.test(k) || ["ArrowUp", "ArrowDown", "ArrowRight", "ArrowLeft", " "].includes(k)) {
         e.preventDefault();
-        window.__conductorHotkey && window.__conductorHotkey(k);
-      } else if (k === "ArrowUp") {
-        e.preventDefault();
-        window.__conductorHotkey && window.__conductorHotkey("up");
-      } else if (k === "ArrowDown") {
-        e.preventDefault();
-        window.__conductorHotkey && window.__conductorHotkey("down");
-      } else if (k === "ArrowRight") {
-        e.preventDefault();
-        window.__conductorHotkey && window.__conductorHotkey("right");
-      } else if (k === "ArrowLeft") {
-        e.preventDefault();
-        window.__conductorHotkey && window.__conductorHotkey("left");
-      } else if (k === " ") {
-        e.preventDefault();
-        window.__conductorHotkey && window.__conductorHotkey("space");
       }
     };
     window.addEventListener("keydown", handler);
@@ -388,23 +380,18 @@ function App() {
   }, [stemState, master]);
   const masterPeak = useMemo(() => Math.min(1, masterLevel * 1.1), [masterLevel]);
 
-  // All stems to display: known STEM_DEFS matches first, then any unknown live stems
+  // Stems to display, in the backend mixer's order so strip N is the stem that
+  // Ctrl+N toggles. STEM_DEFS only supplies styling for known stem ids.
   const visibleStems = useMemo(() => {
     if (!liveStems) return STEM_DEFS;
-    const known = STEM_DEFS.filter(s => liveStems.has(s.id));
-    const knownIds = new Set(known.map(s => s.id));
-    const extra = [...liveStems]
-      .filter(id => !knownIds.has(id))
-      .sort()
-      .map(id => ({
-        id,
-        label: id.charAt(0).toUpperCase() + id.slice(1),
-        icon: id.charAt(0).toUpperCase(),
-        hue: 120,
-        vol: 0.5,
-        peak: 0.6,
-      }));
-    return [...known, ...extra];
+    return liveStems.map(id => STEM_DEFS.find(s => s.id === id) || {
+      id,
+      label: id.charAt(0).toUpperCase() + id.slice(1),
+      icon: id.charAt(0).toUpperCase(),
+      hue: 120,
+      vol: 0.5,
+      peak: 0.6,
+    });
   }, [liveStems]);
 
   const navByGroup = useMemo(() => {
@@ -429,39 +416,6 @@ function App() {
         "_blank",
         "popup=yes,width=1080,height=720"
       );
-    }
-  };
-
-  // Global hotkey handler called by HotkeyBackend via pywebview.evaluate_js().
-  // Reassigned every render so closures are always fresh.
-  window.__conductorHotkey = (keyStr) => {
-    if (/^[1-9]$/.test(keyStr)) {
-      const idx = parseInt(keyStr, 10) - 1;
-      if (visibleStems[idx]) toggleMute(visibleStems[idx].id);
-      return;
-    }
-    if (keyStr === "up")
-      setMaster(v => Math.min(1, Math.round((v + 0.05) * 100) / 100));
-    if (keyStr === "down")
-      setMaster(v => Math.max(0, Math.round((v - 0.05) * 100) / 100));
-    if (keyStr === "right")
-      setIntensity(v => {
-        const n = Math.min(v + 1, 3);
-        fetch("/api/mixer/intensity", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({level: n})}).catch(() => {});
-        return n;
-      });
-    if (keyStr === "left")
-      setIntensity(v => {
-        const n = Math.max(v - 1, 0);
-        fetch("/api/mixer/intensity", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({level: n})}).catch(() => {});
-        return n;
-      });
-    if (keyStr === "space") {
-      setPlaying(false);
-      setStemState(prev => Object.fromEntries(
-        Object.entries(prev).map(([k, v]) => [k, {...v, mute: true}])
-      ));
-      fetch("/api/mixer/panic", {method: "POST"}).catch(() => {});
     }
   };
 
@@ -712,13 +666,14 @@ function App() {
         <div className="rack">
           <div className="strips-frame">
             <CornerOrnament ornament={theme.ornament} />
-            {visibleStems.map(stem => {
+            {visibleStems.map((stem, i) => {
               const s = stemState[stem.id];
               if (!s) return null;
               return (
                 <ChannelStrip
                   key={stem.id}
                   stem={stem}
+                  hotkey={liveStems && i < 9 ? `Ctrl+${i + 1}` : null}
                   value={s.vol}
                   muted={s.mute}
                   solo={s.solo}

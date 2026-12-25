@@ -19,6 +19,7 @@ Gesture set (rule-based, no ML training required):
 import importlib.util
 import math
 import os
+import sys
 import time
 import urllib.request
 from threading import Thread, Event, Lock
@@ -65,7 +66,20 @@ def _lazy_import() -> bool:
         HAS_MEDIAPIPE = False
         return False
 
-MODEL_PATH = "models/hand_landmarker.task"
+def _resolve_model_path() -> str:
+    """Resolve models/hand_landmarker.task next to the app root in both dev
+    and frozen (PyInstaller) modes — mirrors core/python_env.py's pattern."""
+    from core.python_env import app_base_dirs
+    bases = app_base_dirs()
+    for base in bases:
+        path = os.path.join(base, "models", "hand_landmarker.task")
+        if os.path.exists(path):
+            return path
+    # Not present yet — ensure_model() downloads it next to the exe
+    return os.path.join(bases[0], "models", "hand_landmarker.task")
+
+
+MODEL_PATH = _resolve_model_path()
 MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/"
     "hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
@@ -475,14 +489,13 @@ def list_cameras(max_check: int = 5) -> list[tuple[int, str]]:
     """Return list of (index, name) for available cameras."""
     if not HAS_MEDIAPIPE or not _lazy_import():
         return []
-    import sys as _sys
-    backend = cv2.CAP_DSHOW if _sys.platform == "win32" else cv2.CAP_ANY
+    backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
     available = []
     for i in range(max_check):
         cap = cv2.VideoCapture(i, backend)
         if cap.isOpened():
             available.append((i, f"Camera {i}"))
-            cap.release()
+        cap.release()
     return available
 
 

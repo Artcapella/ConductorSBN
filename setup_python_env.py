@@ -48,8 +48,11 @@ PACKAGES = [
     "demucs",
     "soundfile",
     "librosa",
-    # downloader + bundled ffmpeg
-    "yt-dlp",
+    # downloader + bundled ffmpeg. "[default]" pulls in yt-dlp-ejs (YouTube
+    # challenge solver scripts) and deno is the JS runtime that executes them —
+    # without both, YouTube rejects downloads with HTTP 403 Forbidden.
+    "yt-dlp[default]",
+    "deno",
     "static-ffmpeg",
 ]
 

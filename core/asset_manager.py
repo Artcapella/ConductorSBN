@@ -103,15 +103,38 @@ def get_app_root() -> Path:
 
 # ── Asset presence checks ──────────────────────────────────────────────────────
 
+def get_download_root() -> Path:
+    """
+    Where downloaded assets are written.
+
+    Frozen installs live under Program Files, which a non-elevated app cannot
+    write to, so downloads go to the user data dir (~/ConductorSBN — the same
+    DATA_DIR the web server uses). In development this is the project root.
+    """
+    if getattr(sys, "frozen", False):
+        return Path.home() / "ConductorSBN"
+    return get_app_root()
+
+
+def find_asset_dir(asset: AssetSpec) -> Path | None:
+    """Return the first non-empty directory holding *asset*, or None."""
+    roots = [get_download_root(), get_app_root()]
+    try:
+        # Installer-bundled copies live in {app}\ (exe dir or its parent)
+        from core.python_env import app_base_dirs
+        roots += [Path(p) for p in app_base_dirs()]
+    except Exception:
+        pass
+    for root in dict.fromkeys(roots):  # de-dupe, keep order
+        target = root / asset.dest_dir
+        if target.is_dir() and any(target.iterdir()):
+            return target
+    return None
+
+
 def is_asset_present(asset: AssetSpec) -> bool:
-    """
-    Return True if the asset directory exists under app_root and is non-empty.
-    """
-    target = get_app_root() / asset.dest_dir
-    if not target.is_dir():
-        return False
-    # Check that the directory contains at least one file (not just subdirs)
-    return any(target.rglob("*") if True else [])
+    """Return True if the asset directory exists and is non-empty."""
+    return find_asset_dir(asset) is not None
 
 
 def check_assets() -> dict[str, bool]:
@@ -165,7 +188,8 @@ def download_asset(
                 _log("  Set the URL constant in core/asset_manager.py.")
                 return
 
-            dest_root = get_app_root()
+            dest_root = get_download_root()
+            dest_root.mkdir(parents=True, exist_ok=True)
             dest_dir  = dest_root / asset.dest_dir
 
             _log(f"Downloading {asset.label} ({asset.size_hint})…")

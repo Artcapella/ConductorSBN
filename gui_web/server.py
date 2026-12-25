@@ -203,6 +203,12 @@ class _EventBus:
             )
         except Exception:
             pass
+        # Speech recognition results (backend already triggered the sound)
+        try:
+            from gui_web.backend import SpeechBackend
+            SpeechBackend.add_heard_cb(lambda ev: cls.publish("speech", ev))
+        except Exception:
+            pass
         threading.Thread(target=cls._sampler, daemon=True).start()
 
     @classmethod
@@ -232,6 +238,11 @@ class _EventBus:
                 pass
             try:
                 cls.publish("discord", DiscordBackend.state())
+            except Exception:
+                pass
+            try:
+                from gui_web.backend import SpeechBackend
+                cls.publish("speech_state", dict(SpeechBackend._status))
             except Exception:
                 pass
 
@@ -324,47 +335,12 @@ def _run_job(job: Job) -> None:
         if job.verbose:
             cmd.append("--verbose")
 
-        env = os.environ.copy()
-        # Build PYTHONPATH so 'from core.xxx import' works in the subprocess.
-        # Root first so local source always wins over any installed packages.
-        # In frozen mode, also include _MEIPASS (PyInstaller bundle) as fallback
-        # in case the installed {app}/core/ files are absent (belt-and-suspenders).
-        _py_paths = [str(ROOT)]
-        if getattr(sys, "frozen", False):
-            _meipass = getattr(sys, "_MEIPASS", "")
-            if _meipass:
-                _py_paths.append(_meipass)
-        _existing_pp = env.get("PYTHONPATH", "")
-        if _existing_pp:
-            _py_paths.append(_existing_pp)
-        env["PYTHONPATH"] = os.pathsep.join(_py_paths)
-        env["PYTHONIOENCODING"] = "utf-8"
-        env["PYTHONUTF8"] = "1"
-        env["PYTHONNOUSERSITE"] = "1"
-
-        # Strip frozen-exe dirs from PATH to avoid DLL conflicts
-        _meipass = getattr(sys, "_MEIPASS", "")
-        _exe_dir = os.path.dirname(sys.executable)
-        _dirty = {p.lower() for p in (_meipass, _exe_dir) if p}
-        if _dirty:
-            env["PATH"] = os.pathsep.join(
-                p for p in env.get("PATH", "").split(os.pathsep)
-                if p.lower() not in _dirty
-            )
-
-        # Reset DLL directory for child process (Windows / frozen only)
-        if getattr(sys, "frozen", False) and sys.platform == "win32":
-            try:
-                import ctypes
-                ctypes.windll.kernel32.SetDllDirectoryW(None)
-            except Exception:
-                pass
-
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace",
-            env=env, cwd=str(Path.home()),
+            env=_child_env(), cwd=str(Path.home()),
+            creationflags=_NO_WINDOW,
         )
 
         for line in proc.stdout:
@@ -418,6 +394,47 @@ def _run_job(job: Job) -> None:
         _finish_job(job)
 
 
+# Keep child python.exe processes from flashing a console window when the
+# parent is a windowed (no-console) PyInstaller exe.
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _child_env() -> dict:
+    """Environment for python_env subprocesses (stems job, dep probe, pip)."""
+    env = os.environ.copy()
+    # Build PYTHONPATH so 'from core.xxx import' works in the subprocess.
+    # CORE_DIR's parent first so local source always wins over installed
+    # packages ({app}\ when frozen — the desktop exe itself lives in {app}\web\).
+    # In frozen mode, also include _MEIPASS (PyInstaller bundle) as fallback
+    # in case the installed {app}/core/ files are absent (belt-and-suspenders).
+    py_paths = [str(CORE_DIR.parent)]
+    meipass = getattr(sys, "_MEIPASS", "")
+    if getattr(sys, "frozen", False) and meipass:
+        py_paths.append(meipass)
+    if env.get("PYTHONPATH"):
+        py_paths.append(env["PYTHONPATH"])
+    env["PYTHONPATH"] = os.pathsep.join(py_paths)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONNOUSERSITE"] = "1"
+
+    # Strip frozen-exe dirs from PATH to avoid DLL conflicts
+    dirty = {p.lower() for p in (meipass, os.path.dirname(sys.executable)) if p}
+    env["PATH"] = os.pathsep.join(
+        p for p in env.get("PATH", "").split(os.pathsep)
+        if p.lower() not in dirty
+    )
+
+    # Reset DLL directory for child process (Windows / frozen only)
+    if getattr(sys, "frozen", False) and sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetDllDirectoryW(None)
+        except Exception:
+            pass
+    return env
+
+
 def _find_python() -> Optional[str]:
     """Return a Python interpreter that can run core/yt_to_stems.py."""
     # 1. Bundled portable environment (same strategy as core.yt_to_stems)
@@ -439,7 +456,10 @@ def _find_python() -> Optional[str]:
     except Exception:
         pass
 
-    # 3. Current interpreter (works in dev; likely fails in frozen exe)
+    # 3. Current interpreter — dev only; in a frozen build sys.executable is
+    #    the app exe itself, which cannot run scripts.
+    if getattr(sys, "frozen", False):
+        return None
     return sys.executable
 
 
@@ -687,12 +707,16 @@ def setup_status():
     sys.path.insert(0, str(ROOT))
     try:
         from core.dependency_manager import (
-            STEMS_DEPS, FFMPEG_DEP, is_importable, has_ffmpeg,
+            STEMS_DEPS, FFMPEG_DEP, has_ffmpeg,
             has_system_ffmpeg, get_bundled_ffmpeg,
-            ensure_user_packages_on_path,
         )
-        ensure_user_packages_on_path()
         from core.asset_manager import APP_ASSETS, is_asset_present
+
+        # Ask the interpreter that actually runs YT→Stems — yt-dlp, demucs and
+        # torch are never importable inside the frozen exe itself.
+        python = _find_python()
+        probe = _probe_stems_python(python)
+        modules = (probe or {}).get("modules", {})
 
         packages = []
         for dep in STEMS_DEPS:
@@ -700,7 +724,7 @@ def setup_status():
                 "import_name": dep.import_name,
                 "pip_name":    dep.pip_name,
                 "description": dep.description,
-                "installed":   is_importable(dep.import_name),
+                "installed":   bool(modules.get(dep.import_name)),
             })
         ffmpeg_ok    = has_ffmpeg()
         ffmpeg_bundled = get_bundled_ffmpeg()
@@ -730,13 +754,55 @@ def setup_status():
             "ffmpeg_bundled":  bool(ffmpeg_bundled),
             "ffmpeg_dir":      bundled_dir,
             "python_version":  sys.version.split()[0],
+            "stems_python":    python or "",
+            "stems_python_ok": probe is not None,
+            "yt_dlp_version":  (probe or {}).get("yt_dlp_version") or "",
             "pkg_install_running": _pkg_install_running,
         })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
 
+_probe_cache: dict = {"key": None, "at": 0.0, "result": None}
+
+
+def _probe_stems_python(python: Optional[str], max_age: float = 20.0) -> Optional[dict]:
+    """Cached probe of the stems interpreter (spawning it takes ~1 s)."""
+    if python is None:
+        return None
+    from core.dependency_manager import STEMS_DEPS, probe_python
+    now = time.time()
+    if (_probe_cache["key"] == python and _probe_cache["result"] is not None
+            and now - _probe_cache["at"] < max_age):
+        return _probe_cache["result"]
+    result = probe_python(python, [d.import_name for d in STEMS_DEPS], env=_child_env())
+    _probe_cache.update(key=python, at=now, result=result)
+    return result
+
+
+def _run_pip(python: str, args: list[str], log) -> bool:
+    cmd = [python, "-m", "pip", "install", "--upgrade",
+           "--no-warn-script-location", "--prefer-binary", *args]
+    log("$ pip install --upgrade " + " ".join(args))
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, encoding="utf-8", errors="replace",
+                            env=_child_env(), creationflags=_NO_WINDOW)
+    for line in proc.stdout:
+        line = line.rstrip()
+        if line and not line.startswith("[notice]"):
+            log("  " + line)
+    proc.wait()
+    return proc.returncode == 0
+
+
 def _do_install_packages() -> None:
+    """Install missing stems packages and always refresh yt-dlp.
+
+    yt-dlp must track YouTube's frequent changes, so it is upgraded on every
+    run. In a frozen install python_env\\ sits under Program Files (read-only
+    without elevation), so yt-dlp goes into the user-writable overlay from
+    get_ytdlp_overlay_dir(), which yt_to_stems.py puts first on sys.path.
+    """
     global _pkg_install_running, _pkg_install_log
     _pkg_install_running = True
     _pkg_install_log.clear()
@@ -745,37 +811,50 @@ def _do_install_packages() -> None:
         _pkg_install_log.append(msg)
 
     try:
-        from core.dependency_manager import STEMS_DEPS, FFMPEG_DEP, is_importable
-        missing = [d.pip_name for d in STEMS_DEPS if not is_importable(d.import_name)]
-        # Check ffmpeg separately — static-ffmpeg
-        from core.dependency_manager import has_ffmpeg
-        if not has_ffmpeg():
-            missing.append(FFMPEG_DEP.pip_name)
-
-        if not missing:
-            log("All packages already installed.")
-            return
+        from core.dependency_manager import (
+            STEMS_DEPS, YTDLP_PACKAGES, get_ytdlp_overlay_dir,
+        )
 
         python = _find_python()
         if python is None:
-            log("ERROR: No Python interpreter found.")
+            log("ERROR: No Python interpreter found for YT→Stems.")
+            log("Re-install ConductorSBN — the bundled python_env\\ folder is missing.")
             return
+        log(f"Using Python: {python}")
 
-        log(f"Installing: {', '.join(missing)}")
-        cmd = [python, "-m", "pip", "install", "--upgrade"] + missing
-        env = os.environ.copy()
-        env["PYTHONIOENCODING"] = "utf-8"
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, encoding="utf-8", errors="replace", env=env)
-        for line in proc.stdout:
-            log(line.rstrip())
-        proc.wait()
-        if proc.returncode == 0:
-            log("Installation complete.")
+        probe = _probe_stems_python(python, max_age=0)
+        if probe is None:
+            log("ERROR: The YT→Stems Python interpreter failed to start.")
+            return
+        ytdlp_imports = {"yt_dlp", "yt_dlp_ejs", "deno"}
+        missing = [d.pip_name for d in STEMS_DEPS
+                   if d.import_name not in ytdlp_imports
+                   and not probe["modules"].get(d.import_name)]
+
+        ok = True
+        if getattr(sys, "frozen", False):
+            overlay = get_ytdlp_overlay_dir()
+            overlay.mkdir(parents=True, exist_ok=True)
+            log(f"Updating yt-dlp in {overlay}")
+            ok = _run_pip(python, ["--target", str(overlay), "--no-deps",
+                                   *YTDLP_PACKAGES], log)
         else:
-            log(f"pip exited with code {proc.returncode}")
+            ok = _run_pip(python, ["yt-dlp[default]", "deno"], log)
+
+        if missing:
+            log(f"Installing missing packages: {', '.join(missing)}")
+            if not _run_pip(python, missing, log):
+                ok = False
+                if getattr(sys, "frozen", False):
+                    log("pip could not write to the bundled python_env\\ — "
+                        "re-install ConductorSBN (run the installer as Administrator).")
+
+        probe = _probe_stems_python(python, max_age=0)
+        if probe and probe.get("yt_dlp_version"):
+            log(f"yt-dlp version now: {probe['yt_dlp_version']}")
+        log("Done." if ok else "Finished with errors — see log above.")
     except Exception as exc:
-        _pkg_install_log.append(f"ERROR: {exc}")
+        log(f"ERROR: {exc}")
     finally:
         _pkg_install_running = False
 
@@ -1184,6 +1263,26 @@ def soundboard_trigger():
     return jsonify({"status": "ok" if ok else "not_found", "triggered": name})
 
 
+# ── Speech (offline Vosk) ────────────────────────────────────────────────────
+
+@app.route("/api/speech/state")
+def speech_state():
+    from gui_web.backend import SpeechBackend
+    return jsonify(SpeechBackend.state())
+
+
+@app.route("/api/speech/start", methods=["POST"])
+def speech_start():
+    from gui_web.backend import SpeechBackend
+    return jsonify(SpeechBackend.start())
+
+
+@app.route("/api/speech/stop", methods=["POST"])
+def speech_stop():
+    from gui_web.backend import SpeechBackend
+    return jsonify(SpeechBackend.stop())
+
+
 # ── Keywords ─────────────────────────────────────────────────────────────────
 
 @app.route("/api/keywords")
@@ -1347,7 +1446,7 @@ def _load_gesture_config() -> dict:
     try:
         import yaml
         if _GESTURE_CONFIG_PATH.exists():
-            with open(str(_GESTURE_CONFIG_PATH)) as f:
+            with open(str(_GESTURE_CONFIG_PATH), encoding="utf-8") as f:
                 data = yaml.safe_load(f) or {}
             # Merge with defaults so new keys always present
             merged = dict(_DEFAULT_GESTURE_CONFIG)
@@ -1365,7 +1464,7 @@ def _load_gesture_config() -> dict:
 def _save_gesture_config(cfg: dict) -> None:
     import yaml
     _GESTURE_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with open(str(_GESTURE_CONFIG_PATH), "w") as f:
+    with open(str(_GESTURE_CONFIG_PATH), "w", encoding="utf-8") as f:
         yaml.safe_dump(cfg, f, default_flow_style=False, allow_unicode=True)
 
 
@@ -1783,7 +1882,7 @@ def soundboard_pad_save(key: str):
     import yaml
     sb_path = DATA_DIR / "config" / "soundboard_config.yaml"
     sb_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(str(sb_path), "w") as f:
+    with open(str(sb_path), "w", encoding="utf-8") as f:
         yaml.safe_dump(cfg, f, default_flow_style=False, allow_unicode=True)
     SoundBackend._sb_cfg = None
     return jsonify({"status": "ok", "key": key, "name": name})
@@ -1881,7 +1980,7 @@ def soundboard_pad_delete(key: str):
         cfg["bindings"] = bindings
         import yaml
         sb_path = DATA_DIR / "config" / "soundboard_config.yaml"
-        with open(str(sb_path), "w") as f:
+        with open(str(sb_path), "w", encoding="utf-8") as f:
             yaml.safe_dump(cfg, f, default_flow_style=False, allow_unicode=True)
         SoundBackend._sb_cfg = None
     return jsonify({"status": "ok", "key": key})

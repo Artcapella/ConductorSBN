@@ -83,13 +83,14 @@ const Fader = ({ value, onChange, gestureActive, hue }) => {
   );
 };
 
-const ChannelStrip = ({ stem, value, muted, solo, level, peak, gestureActive, progress, onVol, onMute, onSolo }) => {
+const ChannelStrip = ({ stem, hotkey, value, muted, solo, level, peak, gestureActive, progress, onVol, onMute, onSolo }) => {
   return (
     <div className={`strip ${muted ? "muted" : ""}`} style={{"--hue": stem.hue}}>
       <div className="strip-color-bar" />
       <div className="strip-head">
         <div className="strip-icon">{stem.icon}</div>
         <div className="strip-name">{stem.label}</div>
+        {hotkey && <div className="strip-hotkey" title={`${hotkey} toggles this stem`}>{hotkey}</div>}
       </div>
       <StripWaveform seed={stem.id.charCodeAt(0) * 17 + stem.id.charCodeAt(1) * 31} hue={stem.hue} progress={progress} />
       <div className="fader-bay">
